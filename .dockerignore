@@ -1,0 +1,28 @@
+# Dépendances locales
+node_modules
+server/node_modules
+
+# Builds générés
+dist
+server/dist
+.vite
+
+# Git & méta
+.git
+.gitignore
+
+# Caches & données locales SQLite
+scripts/.cache
+server/data
+*.db*
+
+# Variables d'environnement locales (jamais dans l'image)
+.env
+.env.*
+!.env.example
+
+# Tests & couverture
+tests
+server/tests
+coverage
+*.log

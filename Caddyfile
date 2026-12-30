@@ -1,0 +1,33 @@
+{
+	# Évite tout conflit avec le Caddy déjà présent sur les ports 80/443/2019 de l'hôte
+	auto_https off
+	admin off
+}
+
+:8228 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy tgogo-api:8228
+	}
+
+	handle {
+		root * /srv/tgogo
+
+		header {
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			-Server
+		}
+
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+
+		@map path /map/*
+		header @map Cache-Control "public, max-age=86400"
+
+		try_files {path} /index.html
+		file_server
+	}
+}

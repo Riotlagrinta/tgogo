@@ -1,0 +1,48 @@
+services:
+  tgogo-api:
+    build:
+      context: .
+      target: api
+    container_name: tgogo-api
+    restart: unless-stopped
+    volumes:
+      - tgogo_data:/data
+    environment:
+      - PORT=8228
+      - DB_PATH=/data/tgogo.db
+      - CORS_ORIGIN=${CORS_ORIGIN:-*}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8228/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tgogo_net
+
+  tgogo-web:
+    build:
+      context: .
+      target: web
+    container_name: tgogo-web
+    restart: unless-stopped
+    ports:
+      - "8228:8228"
+    depends_on:
+      tgogo-api:
+        condition: service_healthy
+    networks:
+      - tgogo_net
+
+volumes:
+  tgogo_data:
+
+networks:
+  tgogo_net:
+    driver: bridge
