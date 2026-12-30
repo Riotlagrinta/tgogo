@@ -38,11 +38,25 @@ export interface VehicleRig {
 const gltfLoader = new GLTFLoader();
 const glbPromiseCache = new Map<string, Promise<THREE.Group | null>>();
 
-const VEHICLE_GLB_CONFIG: Partial<
-  Record<VehicleId, { readonly url: string; readonly scale: number; readonly rotY: number }>
+const VEHICLE_GLB_CONFIG: Record<
+  VehicleId,
+  { readonly url: string; readonly scale: number; readonly rotY: number }
 > = {
-  dr160: { url: '/models/dr160.glb', scale: 1.06, rotY: Math.PI },
+  zem125: { url: '/models/zem125.glb', scale: 1.0, rotY: 0 },
+  dr160: { url: '/models/dr160.glb', scale: 1.0, rotY: 0 },
+  trail150: { url: '/models/trail150.glb', scale: 1.0, rotY: 0 },
+  taxi: { url: '/models/taxi.glb', scale: 1.0, rotY: 0 },
+  prado: { url: '/models/prado.glb', scale: 1.0, rotY: 0 },
 };
+
+const GLB_WHEEL_NAMES = new Set([
+  'wheel_front',
+  'wheel_rear',
+  'wheel_fl',
+  'wheel_fr',
+  'wheel_rl',
+  'wheel_rr',
+]);
 
 /**
  * Charge et met en cache un modèle 3D `.glb` (Sculta / Blender) sans bloquer le rendu initial.
@@ -78,6 +92,9 @@ export function createCharacterMesh(
   const torsoMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 })
   );
+  const secondaryMat = registry.trackMaterial(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 })
+  );
   const pantsMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
   );
@@ -85,13 +102,20 @@ export function createCharacterMesh(
     new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 })
   );
   const helmetMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.35 })
+    new THREE.MeshPhysicalMaterial({
+      color: 0xfacc15,
+      roughness: 0.24,
+      metalness: 0.35,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
+    })
   );
   const visorMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x0f172a,
-      roughness: 0.12,
+      roughness: 0.08,
       metalness: 0.85,
+      clearcoat: 1.0,
     })
   );
   const shoeMat = registry.trackMaterial(
@@ -207,9 +231,38 @@ export function createCharacterMesh(
   footShadow.position.y = 0.03;
   root.add(footShadow);
 
+  // Références vers le personnage articulé Blender (`character.glb`) chargé en enrichissement progressif
+  const proceduralCharNodes: THREE.Object3D[] = [
+    torsoMesh,
+    stripeMesh,
+    boubouSkirt,
+    headGroup,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+  ];
+  let glbLeftArm: THREE.Object3D | null = null;
+  let glbRightArm: THREE.Object3D | null = null;
+  let glbLeftLeg: THREE.Object3D | null = null;
+  let glbRightLeg: THREE.Object3D | null = null;
+  let glbHead: THREE.Object3D | null = null;
+  let glbHelmet: THREE.Object3D | null = null;
+  let glbBoubouSkirt: THREE.Object3D | null = null;
+  let glbTorso: THREE.Object3D | null = null;
+
+  let currentOutfit: OutfitId = outfitId;
+  let isSeated = false;
+  let isCharDisposed = false;
+  registry.trackCallback(() => {
+    isCharDisposed = true;
+  });
+
   const setOutfit = (nextId: OutfitId): void => {
+    currentOutfit = nextId;
     const spec = OUTFITS[nextId];
     torsoMat.color.set(spec.primaryColor);
+    secondaryMat.color.set(spec.secondaryColor);
     pantsMat.color.set(spec.secondaryColor);
     accentMat.color.set(spec.accentColor);
 
@@ -227,11 +280,22 @@ export function createCharacterMesh(
     if (spec.helmetColor) {
       helmetMat.color.set(spec.helmetColor);
     }
+
+    if (glbHelmet) {
+      glbHelmet.visible = spec.hasHelmet;
+    }
+    if (glbHead) {
+      glbHead.visible = !spec.hasHelmet;
+    }
+    if (glbBoubouSkirt) {
+      glbBoubouSkirt.visible = nextId === 'boubou_royal';
+    }
   };
 
   setOutfit(outfitId);
 
   const setSeatedPose = (seated: boolean): void => {
+    isSeated = seated;
     footShadow.visible = !seated;
     if (seated) {
       leftLeg.rotation.x = -0.82;
@@ -243,23 +307,154 @@ export function createCharacterMesh(
       leftArm.rotation.z = 0.12;
       rightArm.rotation.z = -0.12;
       torsoMesh.rotation.x = 0.18;
+
+      if (glbLeftLeg) {
+        glbLeftLeg.rotation.set(-0.82, 0, -0.18);
+      }
+      if (glbRightLeg) {
+        glbRightLeg.rotation.set(-0.82, 0, 0.18);
+      }
+      if (glbLeftArm) {
+        glbLeftArm.rotation.set(-0.78, 0, 0.12);
+      }
+      if (glbRightArm) {
+        glbRightArm.rotation.set(-0.78, 0, -0.12);
+      }
+      if (glbTorso) {
+        glbTorso.rotation.x = 0.16;
+      }
     } else {
       leftLeg.rotation.set(0, 0, 0);
       rightLeg.rotation.set(0, 0, 0);
       leftArm.rotation.set(0, 0, 0);
       rightArm.rotation.set(0, 0, 0);
       torsoMesh.rotation.x = 0;
+
+      if (glbLeftLeg) {
+        glbLeftLeg.rotation.set(0, 0, 0);
+      }
+      if (glbRightLeg) {
+        glbRightLeg.rotation.set(0, 0, 0);
+      }
+      if (glbLeftArm) {
+        glbLeftArm.rotation.set(0, 0, 0);
+      }
+      if (glbRightArm) {
+        glbRightArm.rotation.set(0, 0, 0);
+      }
+      if (glbTorso) {
+        glbTorso.rotation.x = 0;
+      }
     }
   };
 
   const animateWalk = (phase: number, speedNorm: number): void => {
     const amp = Math.min(1, Math.max(0, speedNorm)) * 0.65;
-    leftLeg.rotation.x = Math.sin(phase) * amp;
-    rightLeg.rotation.x = -Math.sin(phase) * amp;
-    leftArm.rotation.x = -Math.sin(phase) * amp * 0.8;
-    rightArm.rotation.x = Math.sin(phase) * amp * 0.8;
+    const legSwing = Math.sin(phase) * amp;
+    const armSwing = -Math.sin(phase) * amp * 0.8;
+
+    leftLeg.rotation.x = legSwing;
+    rightLeg.rotation.x = -legSwing;
+    leftArm.rotation.x = armSwing;
+    rightArm.rotation.x = -armSwing;
+
+    if (glbLeftLeg) {
+      glbLeftLeg.rotation.x = legSwing;
+    }
+    if (glbRightLeg) {
+      glbRightLeg.rotation.x = -legSwing;
+    }
+    if (glbLeftArm) {
+      glbLeftArm.rotation.x = armSwing;
+    }
+    if (glbRightArm) {
+      glbRightArm.rotation.x = -armSwing;
+    }
+
     root.position.y = Math.abs(Math.sin(phase)) * 0.04 * speedNorm;
   };
+
+  // Enrichissement progressif avec le personnage articulé Blender (`public/models/character.glb`)
+  const remapCharMat = (mat: THREE.Material): THREE.Material => {
+    switch (mat.name) {
+      case 'outfit_primary':
+        return torsoMat;
+      case 'outfit_secondary':
+        return secondaryMat;
+      case 'outfit_accent':
+        return accentMat;
+      case 'pants':
+        return pantsMat;
+      case 'helmet_shell':
+        return helmetMat;
+      case 'helmet_visor':
+        return visorMat;
+      case 'skin':
+        return skinMat;
+      default:
+        return mat;
+    }
+  };
+
+  void tryLoadCustomGlb('/models/character.glb').then((template) => {
+    if (!template || isCharDisposed) {
+      return;
+    }
+    const glbChar = template.clone(true);
+    glbChar.scale.setScalar(1.0);
+    glbChar.rotation.y = 0;
+
+    glbChar.traverse((node) => {
+      switch (node.name) {
+        case 'LeftArm':
+          glbLeftArm = node;
+          break;
+        case 'RightArm':
+          glbRightArm = node;
+          break;
+        case 'LeftLeg':
+          glbLeftLeg = node;
+          break;
+        case 'RightLeg':
+          glbRightLeg = node;
+          break;
+        case 'Head':
+          glbHead = node;
+          break;
+        case 'Helmet':
+          glbHelmet = node;
+          break;
+        case 'BoubouSkirt':
+          glbBoubouSkirt = node;
+          break;
+        case 'Torso':
+          glbTorso = node;
+          break;
+        default:
+          break;
+      }
+
+      if (node instanceof THREE.Mesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+        const origMat = node.material;
+        if (Array.isArray(origMat)) {
+          node.material = origMat.map((m) => (m instanceof THREE.Material ? remapCharMat(m) : m));
+        } else if (origMat instanceof THREE.Material) {
+          node.material = remapCharMat(origMat);
+        }
+      }
+    });
+
+    for (const proc of proceduralCharNodes) {
+      proc.visible = false;
+    }
+    root.add(glbChar);
+
+    // Ré-applique immédiatement la tenue et la pose courante (ex. pilote déjà assis sur sa moto)
+    setOutfit(currentOutfit);
+    setSeatedPose(isSeated);
+  });
 
   return {
     root,
@@ -605,9 +800,9 @@ export function createVehicleMesh(
     frontSteerPivot.add(lamp);
     addHeadlightBeam(frontSteerPivot, 0, 0.92 + baseLift, 0.2, 11);
 
-    // Pilote animé assis sur la moto
+    // Pilote animé assis sur la moto (calé sur la selle des motos Blender)
     riderPivot = new THREE.Group();
-    riderPivot.position.set(0, 0.34 + baseLift, -0.2);
+    riderPivot.position.set(0, isTrail ? 0.34 : 0.24, -0.22);
     bodyGroup.add(riderPivot);
 
     riderCharacter = createCharacterMesh(outfitId, textures);
@@ -763,68 +958,79 @@ export function createVehicleMesh(
     bodyGroup.add(plate);
   }
 
-  // Enrichissement progressif via modèle `.glb` Sculta / Blender s'il existe pour ce véhicule
+  // Enrichissement progressif via les 5 modèles `.glb` Blender (rotY = 0, avant +Z, base y = 0)
   const glbConfig = VEHICLE_GLB_CONFIG[vehicleId];
-  if (glbConfig) {
-    for (const child of bodyGroup.children) {
-      if (
-        child !== riderPivot &&
-        !nitroFlames.includes(child as THREE.Mesh) &&
-        !child.userData.keepWithGlb
-      ) {
-        proceduralOnlyNodes.push(child);
+  for (const child of bodyGroup.children) {
+    if (
+      child !== riderPivot &&
+      !nitroFlames.includes(child as THREE.Mesh) &&
+      !child.userData.keepWithGlb
+    ) {
+      proceduralOnlyNodes.push(child);
+    }
+  }
+
+  const remapVehicleMat = (mat: THREE.Material): THREE.Material => {
+    switch (mat.name) {
+      case 'paint_primary':
+        return paintMat;
+      case 'glass_tint':
+        return glassMat;
+      case 'headlight_emissive':
+        return headlightMat;
+      case 'taillight_emissive':
+        return brakeLightMat;
+      case 'chrome_metal':
+        return chromeMat;
+      default:
+        return mat;
+    }
+  };
+
+  void tryLoadCustomGlb(glbConfig.url).then((template) => {
+    if (!template || isDisposed) {
+      return;
+    }
+    const glbScene = template.clone(true);
+    glbScene.rotation.y = glbConfig.rotY;
+    glbScene.scale.setScalar(glbConfig.scale);
+
+    const glbWheels: THREE.Object3D[] = [];
+    glbScene.traverse((node) => {
+      if (GLB_WHEEL_NAMES.has(node.name)) {
+        glbWheels.push(node);
+      }
+      if (node instanceof THREE.Mesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+        const origMat = node.material;
+        if (Array.isArray(origMat)) {
+          node.material = origMat.map((m) => (m instanceof THREE.Material ? remapVehicleMat(m) : m));
+        } else if (origMat instanceof THREE.Material) {
+          node.material = remapVehicleMat(origMat);
+        }
+      }
+    });
+
+    for (const procNode of proceduralOnlyNodes) {
+      if (procNode === frontSteerPivot) {
+        for (const sub of procNode.children) {
+          if (!sub.userData.keepWithGlb) {
+            sub.visible = false;
+          }
+        }
+      } else {
+        procNode.visible = false;
       }
     }
 
-    void tryLoadCustomGlb(glbConfig.url).then((template) => {
-      if (!template || isDisposed) {
-        return;
-      }
-      const glbScene = template.clone(true);
-      glbScene.rotation.y = glbConfig.rotY;
-      glbScene.scale.setScalar(glbConfig.scale);
+    if (glbWheels.length > 0) {
+      wheels.length = 0;
+      wheels.push(...glbWheels);
+    }
 
-      const glbWheels: THREE.Object3D[] = [];
-      glbScene.traverse((node) => {
-        if (node.name === 'wheel_front' || node.name === 'wheel_rear') {
-          glbWheels.push(node);
-        }
-        if (node instanceof THREE.Mesh) {
-          node.castShadow = true;
-          node.receiveShadow = true;
-          const origMat = node.material;
-          if (origMat instanceof THREE.Material) {
-            if (origMat.name === 'paint_primary') {
-              node.material = paintMat;
-            } else if (origMat.name === 'headlight_emissive') {
-              node.material = headlightMat;
-            } else if (origMat.name === 'taillight_emissive') {
-              node.material = brakeLightMat;
-            }
-          }
-        }
-      });
-
-      for (const procNode of proceduralOnlyNodes) {
-        if (procNode === frontSteerPivot) {
-          for (const sub of procNode.children) {
-            if (!sub.userData.keepWithGlb) {
-              sub.visible = false;
-            }
-          }
-        } else {
-          procNode.visible = false;
-        }
-      }
-
-      if (glbWheels.length > 0) {
-        wheels.length = 0;
-        wheels.push(...glbWheels);
-      }
-
-      bodyGroup.add(glbScene);
-    });
-  }
+    bodyGroup.add(glbScene);
+  });
 
   return {
     id: vehicleId,

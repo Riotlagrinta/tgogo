@@ -153,9 +153,91 @@ export class LandmarksBuilder {
       if (monument.id === 'monument_independance' || monument.id === 'place_independance') {
         this.buildMonumentIndependance(monument, lighting, sharedOpaqueMat, sharedFlagMat, registry);
       } else if (monument.id === 'palais_de_lome') {
-        this.buildPalaisDeLome(monument, sharedOpaqueMat, registry);
+        this.buildPalaisDeLome(monument, lighting, sharedOpaqueMat, registry);
       }
     }
+  }
+
+  /**
+   * Charge un modèle `.glb` Blender en enrichissement progressif pour un lieu culte ou monument,
+   * active les ombres, enregistre les matériaux émissifs pour le mode nuit et masque les maillages procéduraux.
+   */
+  private attachLandmarksGlb(
+    root: THREE.Group,
+    url: string,
+    scale: number,
+    proceduralNodesToHide: ReadonlyArray<THREE.Object3D | null>,
+    lighting: LightingController,
+    registry: DisposableRegistry,
+    onLoaded?: () => void
+  ): void {
+    let disposed = false;
+    registry.trackCallback(() => {
+      disposed = true;
+    });
+
+    const enhanceMat = (mat: THREE.Material): THREE.Material => {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) {
+        return mat;
+      }
+      if (
+        mat.name === 'headlight_emissive' ||
+        mat.name === 'lamp_emissive' ||
+        mat.name === 'flame_emissive' ||
+        mat.emissiveIntensity > 0.01
+      ) {
+        const cloned = registry.trackMaterial(mat.clone());
+        if (mat.name === 'flame_emissive') {
+          cloned.emissive.set(0xf59e0b);
+          lighting.registerEmissiveMaterial(cloned, 1.9);
+        } else {
+          if (cloned.emissive.getHex() === 0x000000) {
+            cloned.emissive.set(0xfef08a);
+          }
+          lighting.registerEmissiveMaterial(cloned, 1.55);
+        }
+        return cloned;
+      }
+      if (mat.name === 'glass_tint') {
+        const clonedGlass = registry.trackMaterial(mat.clone());
+        clonedGlass.roughness = 0.14;
+        clonedGlass.metalness = 0.55;
+        clonedGlass.envMapIntensity = 1.45;
+        return clonedGlass;
+      }
+      return mat;
+    };
+
+    void tryLoadCustomGlb(url).then((template) => {
+      if (!template || disposed) {
+        return;
+      }
+      const glbScene = template.clone(true);
+      glbScene.scale.setScalar(scale);
+      glbScene.rotation.y = 0;
+
+      glbScene.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+          const origMat = node.material;
+          if (Array.isArray(origMat)) {
+            node.material = origMat.map((m) => (m instanceof THREE.Material ? enhanceMat(m) : m));
+          } else if (origMat instanceof THREE.Material) {
+            node.material = enhanceMat(origMat);
+          }
+        }
+      });
+
+      for (const proc of proceduralNodesToHide) {
+        if (proc) {
+          proc.visible = false;
+        }
+      }
+
+      onLoaded?.();
+      root.add(glbScene);
+    });
   }
 
   private addFlagMast(
@@ -345,6 +427,19 @@ export class LandmarksBuilder {
     sign.position.set(0, 7.7, 11.3);
     root.add(sign);
 
+    this.attachLandmarksGlb(
+      root,
+      '/models/garage_228.glb',
+      1.0,
+      [mesh],
+      lighting,
+      registry,
+      () => {
+        // Cale l'enseigne lumineuse 228 MOTO LAB au ras du bandeau avant du modèle Blender
+        sign.position.set(0, 7.6, 8.2);
+      }
+    );
+
     this.group.add(root);
     this.colliders.push({
       id: lm.id,
@@ -403,6 +498,7 @@ export class LandmarksBuilder {
     for (const bg of bulbGeos) {
       bg.dispose();
     }
+    let bulbsMesh: THREE.Mesh | null = null;
     if (bulbsMerged) {
       registry.trackGeometry(bulbsMerged);
       this.festoonMat = lighting.registerEmissiveMaterial(
@@ -416,7 +512,8 @@ export class LandmarksBuilder {
         ),
         1.6
       );
-      root.add(new THREE.Mesh(bulbsMerged, this.festoonMat));
+      bulbsMesh = new THREE.Mesh(bulbsMerged, this.festoonMat);
+      root.add(bulbsMesh);
     }
 
     // Panneau Maquis
@@ -436,6 +533,22 @@ export class LandmarksBuilder {
     const sign = new THREE.Mesh(registry.trackGeometry(new THREE.PlaneGeometry(10.5, 2.8)), signMat);
     sign.position.set(0, 6.2, 9.6);
     root.add(sign);
+
+    this.attachLandmarksGlb(
+      root,
+      '/models/maquis_mono.glb',
+      1.0,
+      [mesh],
+      lighting,
+      registry,
+      () => {
+        // Ajuste les guirlandes lumineuses et l'enseigne à l'emprise 18×14 m de la paillote Blender
+        if (bulbsMesh) {
+          bulbsMesh.scale.set(0.76, 0.72, 0.82);
+        }
+        sign.position.set(0, 5.1, 7.35);
+      }
+    );
 
     this.group.add(root);
     this.colliders.push({
@@ -500,6 +613,7 @@ export class LandmarksBuilder {
     for (const cg of canopyGeos) {
       cg.dispose();
     }
+    let canopyMesh: THREE.Mesh | null = null;
     if (mergedCanopies) {
       registry.trackGeometry(mergedCanopies);
       const waxMat = registry.trackMaterial(
@@ -509,7 +623,7 @@ export class LandmarksBuilder {
           side: THREE.DoubleSide,
         })
       );
-      const canopyMesh = new THREE.Mesh(mergedCanopies, waxMat);
+      canopyMesh = new THREE.Mesh(mergedCanopies, waxMat);
       canopyMesh.castShadow = true;
       root.add(canopyMesh);
     }
@@ -531,6 +645,19 @@ export class LandmarksBuilder {
     const sign = new THREE.Mesh(registry.trackGeometry(new THREE.PlaneGeometry(13, 3.2)), signMat);
     sign.position.set(0, 10.2, 10.1);
     root.add(sign);
+
+    this.attachLandmarksGlb(
+      root,
+      '/models/grand_marche.glb',
+      1.0,
+      [mesh, canopyMesh],
+      lighting,
+      registry,
+      () => {
+        // Place l'enseigne en façade du pavillon Blender (emprise Z = ±13 m)
+        sign.position.set(0, 10.6, 13.3);
+      }
+    );
 
     this.group.add(root);
     this.colliders.push({
@@ -663,6 +790,7 @@ export class LandmarksBuilder {
 
   private buildPalaisDeLome(
     mon: MapMonument,
+    lighting: LightingController,
     opaqueMat: THREE.Material,
     registry: DisposableRegistry
   ): void {
@@ -698,6 +826,8 @@ export class LandmarksBuilder {
     if (mesh) {
       root.add(mesh);
     }
+
+    this.attachLandmarksGlb(root, '/models/palais_de_lome.glb', 1.0, [mesh], lighting, registry);
 
     this.group.add(root);
     this.colliders.push({
