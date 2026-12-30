@@ -68,6 +68,7 @@ export class TrafficSystem {
   private readonly carCabinInst: THREE.InstancedMesh;
   private readonly motoInst: THREE.InstancedMesh;
   private readonly headlightHaloInst: THREE.InstancedMesh;
+  private readonly contactShadowInst: THREE.InstancedMesh;
 
   private readonly dummy = new THREE.Object3D();
 
@@ -86,11 +87,15 @@ export class TrafficSystem {
       }
     }
 
-    // 1. InstancedMesh carrosseries voitures/taxis
+    // 1. InstancedMesh carrosseries voitures/taxis (reflets HDRI clairs)
     const carBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(1.78, 0.72, 4.1));
     carBodyGeo.translate(0, 0.62, 0);
     const carBodyMat = registry.trackMaterial(
-      new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.25 })
+      new THREE.MeshStandardMaterial({
+        roughness: 0.28,
+        metalness: 0.32,
+        envMapIntensity: 1.25,
+      })
     );
     this.carBodyInst = new THREE.InstancedMesh(carBodyGeo, carBodyMat, TRAFFIC_CAR_COUNT);
     this.carBodyInst.castShadow = true;
@@ -100,7 +105,12 @@ export class TrafficSystem {
     const carCabinGeo = registry.trackGeometry(new THREE.BoxGeometry(1.52, 0.54, 2.15));
     carCabinGeo.translate(0, 1.24, -0.2);
     const carCabinMat = registry.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.65 })
+      new THREE.MeshStandardMaterial({
+        color: 0x162235,
+        roughness: 0.12,
+        metalness: 0.72,
+        envMapIntensity: 1.4,
+      })
     );
     this.carCabinInst = new THREE.InstancedMesh(carCabinGeo, carCabinMat, TRAFFIC_CAR_COUNT);
     this.carCabinInst.frustumCulled = false;
@@ -109,7 +119,11 @@ export class TrafficSystem {
     const motoGeo = registry.trackGeometry(new THREE.BoxGeometry(0.68, 1.12, 1.95));
     motoGeo.translate(0, 0.74, 0);
     const motoMat = registry.trackMaterial(
-      new THREE.MeshStandardMaterial({ roughness: 0.48, metalness: 0.2 })
+      new THREE.MeshStandardMaterial({
+        roughness: 0.34,
+        metalness: 0.28,
+        envMapIntensity: 1.15,
+      })
     );
     this.motoInst = new THREE.InstancedMesh(motoGeo, motoMat, TRAFFIC_MOTO_COUNT);
     this.motoInst.castShadow = true;
@@ -132,7 +146,28 @@ export class TrafficSystem {
     this.headlightHaloInst.frustumCulled = false;
     lighting.registerNightObject(this.headlightHaloInst);
 
-    this.group.add(this.carBodyInst, this.carCabinInst, this.motoInst, this.headlightHaloInst);
+    // 5. Ombres de contact AO sous les 28 véhicules IA (1 draw call)
+    const shadowGeo = registry.trackGeometry(new THREE.PlaneGeometry(1, 1));
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = registry.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        map: textures.contactShadowTex,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      })
+    );
+    this.contactShadowInst = new THREE.InstancedMesh(shadowGeo, shadowMat, TOTAL_TRAFFIC_COUNT);
+    this.contactShadowInst.frustumCulled = false;
+    this.contactShadowInst.renderOrder = 1;
+
+    this.group.add(
+      this.carBodyInst,
+      this.carCabinInst,
+      this.motoInst,
+      this.headlightHaloInst,
+      this.contactShadowInst
+    );
 
     // Initialisation des 28 agents sur les routes de Lomé
     this.spawnAgents();
@@ -289,6 +324,13 @@ export class TrafficSystem {
         motoIdx += 1;
       }
 
+      // Ombre de contact AO ancrant le véhicule IA sur le bitume
+      this.dummy.position.set(a.x, 0.08, a.z);
+      this.dummy.rotation.set(0, a.headingRad, 0);
+      this.dummy.scale.set(a.isMoto ? 1.35 : 2.55, 1, a.isMoto ? 2.5 : 4.95);
+      this.dummy.updateMatrix();
+      this.contactShadowInst.setMatrixAt(i, this.dummy.matrix);
+
       // Halo phares projeté juste devant le véhicule en mode nuit/sunset
       const beamDist = a.isMoto ? 2.6 : 4.2;
       this.dummy.position.set(
@@ -297,6 +339,7 @@ export class TrafficSystem {
         a.z + Math.cos(a.headingRad) * beamDist
       );
       this.dummy.rotation.set(0, a.headingRad, 0);
+      this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
       this.headlightHaloInst.setMatrixAt(i, this.dummy.matrix);
     }
@@ -305,6 +348,7 @@ export class TrafficSystem {
     this.carCabinInst.instanceMatrix.needsUpdate = true;
     this.motoInst.instanceMatrix.needsUpdate = true;
     this.headlightHaloInst.instanceMatrix.needsUpdate = true;
+    this.contactShadowInst.instanceMatrix.needsUpdate = true;
   }
 
   /**

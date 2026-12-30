@@ -1,4 +1,4 @@
-import type { InteriorId, PlayerSave, Vec2Tuple } from '../../shared/types';
+import type { InteriorId, PlayerSave, QualityPreset, Vec2Tuple } from '../../shared/types';
 import type { ProceduralTextures } from '../world/ProceduralTextures';
 import type { BuiltInterior, InteriorStation } from './InteriorTypes';
 import { buildGarageInterior } from './builders/GarageInterior';
@@ -27,13 +27,19 @@ export class InteriorManager {
     return this.active;
   }
 
-  public enter(id: InteriorId, save: PlayerSave): BuiltInterior {
+  public enter(
+    id: InteriorId,
+    save: PlayerSave,
+    effectiveQuality: Exclude<QualityPreset, 'auto'> = 'high'
+  ): BuiltInterior {
     this.exit();
 
     const ctx = {
       textures: this.textures,
       save,
       outfitId: save.selectedOutfitId,
+      quality: save.settings.quality,
+      effectiveQuality,
     };
 
     switch (id) {

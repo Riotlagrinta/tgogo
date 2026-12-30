@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { VEHICLE_LIST } from '../../../shared/catalog';
 import type { PlayerSave, VehicleId } from '../../../shared/types';
 import { DisposableRegistry } from '../../DisposableRegistry';
+import { createVolumetricConeMaterial } from '../../graphics/VolumetricAndPostFx';
 import { type VehicleRig, createVehicleMesh } from '../../world/VehicleFactory';
 import {
   type AnimatedBeaconHandle,
@@ -42,16 +44,51 @@ export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
   warmSpot.position.set(0, 5.8, -1.5);
   scene.add(warmSpot);
 
-  // Sol époxy atelier quadrillé
+  // Sol époxy atelier PBR + Réflexion Planaire (Reflector 512×512 en 'auto'/'high', désactivé en 'eco')
+  const usePlanarReflection = ctx.quality !== 'eco' && ctx.effectiveQuality !== 'eco';
+  if (usePlanarReflection) {
+    const mirrorGeo = registry.trackGeometry(new THREE.PlaneGeometry(halfW * 2 - 2.4, halfD * 2 - 3.0));
+    const reflector = new Reflector(mirrorGeo, {
+      color: 0x526072,
+      textureWidth: 512,
+      textureHeight: 512,
+      clipBias: 0.003,
+      multisample: 0,
+    });
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.set(0, -0.01, -0.5);
+    scene.add(reflector);
+    registry.trackCallback(() => reflector.dispose());
+  }
+
   const floorTex = ctx.textures.concreteWorkshop.clone();
-  floorTex.repeat.set(8, 8);
+  floorTex.repeat.set(9, 8);
   floorTex.needsUpdate = true;
   registry.trackTexture(floorTex);
+
+  const floorNorm = ctx.textures.concreteNormal.clone();
+  floorNorm.repeat.set(9, 8);
+  floorNorm.needsUpdate = true;
+  registry.trackTexture(floorNorm);
+
+  const floorRough = ctx.textures.concreteRoughness.clone();
+  floorRough.repeat.set(9, 8);
+  floorRough.needsUpdate = true;
+  registry.trackTexture(floorRough);
 
   const floor = new THREE.Mesh(
     registry.trackGeometry(new THREE.PlaneGeometry(halfW * 2, halfD * 2)),
     registry.trackMaterial(
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.42, metalness: 0.18 })
+      new THREE.MeshStandardMaterial({
+        map: floorTex,
+        normalMap: floorNorm,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: floorRough,
+        roughness: 0.45,
+        metalness: 0.22,
+        transparent: usePlanarReflection,
+        opacity: usePlanarReflection ? 0.78 : 1.0,
+      })
     )
   );
   floor.rotation.x = -Math.PI / 2;
@@ -128,18 +165,9 @@ export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
   ];
 
   const podiumBaseMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.6 })
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.3, metalness: 0.68 })
   );
-  const spotConeMat = registry.trackMaterial(
-    new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.08,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
+  const spotConeMat = registry.trackMaterial(createVolumetricConeMaterial(0xfef08a, 0.16));
 
   const turntables: TurntableDisplay[] = [];
   const obstacles: InteriorObstacle[] = [];

@@ -19,6 +19,11 @@ import type {
 import { DisposableRegistry } from './DisposableRegistry';
 import { InputController } from './InputController';
 import { SoundEngine } from './audio/SoundEngine';
+import {
+  ParticleSystem,
+  PostFxPipeline,
+  VolumetricGodRays,
+} from './graphics/VolumetricAndPostFx';
 import { InteriorManager } from './interiors/InteriorManager';
 import { MissionManager } from './sim/MissionManager';
 import { PlayerFootController } from './sim/PlayerFootController';
@@ -85,26 +90,14 @@ export interface EngineCallbacks {
   onDistanceDelta?: (kmDelta: number) => void;
 }
 
-interface PuffParticle {
-  active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  scale: number;
-}
-
-const MAX_PUFF_PARTICLES = 40;
 const HUD_EMIT_INTERVAL_SEC = 0.065; // ~15 Hz fluide sans surcharger React
 
 /**
- * Moteur 3D principal TGOGO — orchestre la ville OSM de Lomé, la physique arcade,
- * le trafic IA, les missions Rush/Carrière, les 4 intérieurs visitables à la demande,
- * l'audio Web Audio procédural et le rendu optimisé < 80 draw calls.
+ * Moteur 3D principal TGOGO Ultra Engine — orchestre la ville OSM de Lomé en PBR,
+ * le ciel HDRI IBL, les lumières volumétriques, l'océan translucide Fresnel,
+ * le post-processing single-pass (motion blur + color grading ACES), la physique arcade,
+ * le trafic IA, les missions Rush/Carrière, les 4 intérieurs avec réflexion planaire
+ * et l'audio Web Audio procédural (< 95 draw calls).
  */
 export class TgogoEngine {
   private readonly container: HTMLElement;
@@ -120,6 +113,9 @@ export class TgogoEngine {
   private readonly lighting: LightingController;
   private readonly city: CityBuilder;
   private readonly landmarks: LandmarksBuilder;
+  private readonly godRays: VolumetricGodRays;
+  private readonly particles: ParticleSystem;
+  private readonly postFx: PostFxPipeline;
   private readonly spatialGrid: SpatialGrid;
   private readonly traffic: TrafficSystem;
   private readonly missions: MissionManager;
@@ -133,12 +129,6 @@ export class TgogoEngine {
   private playerVehicleRig: VehicleRig;
   private outdoorFootRig: CharacterRig;
   private interiorFootRig: CharacterRig | null = null;
-
-  // Particules légères (drift / nitro / sable) en 1 seul InstancedMesh
-  private readonly puffInst: THREE.InstancedMesh;
-  private readonly puffs: PuffParticle[] = [];
-  private readonly puffDummy = new THREE.Object3D();
-  private puffSpawnAccum = 0;
 
   // État runtime
   private save: PlayerSave;
@@ -205,10 +195,14 @@ export class TgogoEngine {
     const height = Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, 2800);
 
-    // 2. Scène extérieure Lomé & systèmes
+    // 2. Scène extérieure Lomé & systèmes Ultra Engine (HDRI IBL + PBR + Volumétrique + Post-FX)
     this.outdoorScene = new THREE.Scene();
     this.textures = new ProceduralTextures();
-    this.lighting = new LightingController(this.outdoorScene, this.outdoorRegistry);
+    this.lighting = new LightingController(
+      this.renderer,
+      this.outdoorScene,
+      this.outdoorRegistry
+    );
 
     this.city = new CityBuilder(mapData, this.textures, this.lighting, this.outdoorRegistry);
     this.outdoorScene.add(this.city.group);
@@ -220,6 +214,9 @@ export class TgogoEngine {
       this.outdoorRegistry
     );
     this.outdoorScene.add(this.landmarks.group);
+
+    this.godRays = new VolumetricGodRays(this.outdoorRegistry);
+    this.outdoorScene.add(this.godRays.group);
 
     this.spatialGrid = new SpatialGrid(mapData, this.landmarks.colliders);
 
@@ -242,38 +239,16 @@ export class TgogoEngine {
     this.interiors = new InteriorManager(this.textures);
     this.sound = new SoundEngine();
 
-    // 3. Particules drift / nitro / sable (1 draw call)
-    const puffGeo = this.outdoorRegistry.trackGeometry(new THREE.DodecahedronGeometry(0.28, 0));
-    const puffMat = this.outdoorRegistry.trackMaterial(
-      new THREE.MeshBasicMaterial({
-        color: 0xe2e8f0,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-      })
+    // 3. Particules multi-effets GPU (320 particules en 1 seul InstancedMesh) + Post-FX single-pass
+    this.particles = new ParticleSystem(this.outdoorRegistry);
+    this.outdoorScene.add(this.particles.mesh);
+
+    this.postFx = new PostFxPipeline(
+      this.renderer,
+      width,
+      height,
+      Math.min(1.5, window.devicePixelRatio || 1)
     );
-    this.puffInst = new THREE.InstancedMesh(puffGeo, puffMat, MAX_PUFF_PARTICLES);
-    this.puffInst.frustumCulled = false;
-    this.outdoorScene.add(this.puffInst);
-    for (let i = 0; i < MAX_PUFF_PARTICLES; i += 1) {
-      this.puffs.push({
-        active: false,
-        x: 0,
-        y: -100,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        age: 0,
-        life: 0.6,
-        scale: 1,
-      });
-      this.puffDummy.position.set(0, -100, 0);
-      this.puffDummy.scale.setScalar(0.001);
-      this.puffDummy.updateMatrix();
-      this.puffInst.setMatrixAt(i, this.puffDummy.matrix);
-    }
-    this.puffInst.instanceMatrix.needsUpdate = true;
 
     // 4. Véhicule & avatar joueur
     const upgrades = this.save.vehicleUpgrades[this.save.selectedVehicleId];
@@ -359,14 +334,28 @@ export class TgogoEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.postFx.resize(w, h, this.renderer.getPixelRatio());
   }
 
   private applyEffectiveQuality(q: Exclude<QualityPreset, 'auto'>): void {
     this.effectiveQuality = q;
     const rawDpr = window.devicePixelRatio || 1;
-    const targetDpr = q === 'eco' ? 1.0 : Math.min(1.6, rawDpr);
+    const preset = this.save.settings.quality;
+    const targetDpr =
+      q === 'eco'
+        ? 1.0
+        : preset === 'high'
+          ? Math.min(2.0, rawDpr)
+          : Math.min(1.5, rawDpr);
     this.renderer.setPixelRatio(targetDpr);
-    this.lighting.setShadowQuality(q);
+
+    // Shadow map : 512 en 'eco', 1024 en 'auto', 2048 en 'high'
+    const shadowPreset: QualityPreset = q === 'eco' ? 'eco' : preset;
+    this.lighting.setShadowQuality(shadowPreset);
+
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.postFx.resize(w, h, targetDpr);
   }
 
   private emitToast(
@@ -699,7 +688,7 @@ export class TgogoEngine {
   public getDebugStats(): EngineDebugStats {
     return {
       fps: Math.round(this.smoothedFps),
-      drawCalls: this.renderer.info.render.calls,
+      drawCalls: this.postFx.getLastSceneDrawCalls(),
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
     };
@@ -708,7 +697,10 @@ export class TgogoEngine {
   // ==================== GESTION DES INTÉRIEURS ====================
 
   private enterInterior(id: InteriorId): void {
-    const built = this.interiors.enter(id, this.save);
+    const built = this.interiors.enter(id, this.save, this.effectiveQuality);
+    // Partage la map IBL HDRI pour que les carrosseries clearcoat & chrome brillent aussi en intérieur
+    built.scene.environment = this.outdoorScene.environment;
+    built.scene.environmentIntensity = 0.85;
     this.activeInterior = id;
     this.phase = 'interior';
 
@@ -786,21 +778,50 @@ export class TgogoEngine {
       }
     }
 
+    const currentLighting = this.lighting.getPreset();
     if (this.phase === 'menu') {
       this.updateMenuCinematic(dt);
-      this.renderer.render(this.outdoorScene, this.camera);
+      this.postFx.render(this.outdoorScene, this.camera, {
+        quality: this.save.settings.quality,
+        effectiveQuality: this.effectiveQuality,
+        lighting: currentLighting,
+        speedKmh: 0,
+        isBoosting: false,
+        isInterior: false,
+      });
     } else if (this.phase === 'playing') {
       this.updateOutdoorGameplay(dt);
-      this.renderer.render(this.outdoorScene, this.camera);
+      this.postFx.render(this.outdoorScene, this.camera, {
+        quality: this.save.settings.quality,
+        effectiveQuality: this.effectiveQuality,
+        lighting: currentLighting,
+        speedKmh: this.isOnFootOutdoor ? 0 : this.vehiclePhysics.speedKmh,
+        isBoosting: !this.isOnFootOutdoor && this.vehiclePhysics.isBoosting,
+        isInterior: false,
+      });
     } else if (this.phase === 'interior') {
       const activeScene = this.interiors.getActive()?.scene;
       this.updateInteriorGameplay(dt);
-      this.renderer.render(activeScene ?? this.outdoorScene, this.camera);
+      this.postFx.render(activeScene ?? this.outdoorScene, this.camera, {
+        quality: this.save.settings.quality,
+        effectiveQuality: this.effectiveQuality,
+        lighting: currentLighting,
+        speedKmh: 0,
+        isBoosting: false,
+        isInterior: true,
+      });
     } else {
       // 'paused' ou 'rush_summary' : conserve l'image courante figée
       const sceneToRender =
         this.activeInterior ? (this.interiors.getActive()?.scene ?? this.outdoorScene) : this.outdoorScene;
-      this.renderer.render(sceneToRender, this.camera);
+      this.postFx.render(sceneToRender, this.camera, {
+        quality: this.save.settings.quality,
+        effectiveQuality: this.effectiveQuality,
+        lighting: currentLighting,
+        speedKmh: 0,
+        isBoosting: false,
+        isInterior: Boolean(this.activeInterior),
+      });
     }
 
     // Émission HUD cadencée ~15 Hz
@@ -813,10 +834,24 @@ export class TgogoEngine {
 
   private updateMenuCinematic(dt: number): void {
     const preset = this.lighting.getPreset();
-    this.city.update(dt, this.elapsedSec, preset);
+    this.lighting.followTarget(85, -45, this.elapsedSec);
+    this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
+    this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
     this.traffic.update(dt, 9999, 9999, preset);
-    this.lighting.followTarget(85, -45);
+    this.particles.update(dt, {
+      playerX: 92,
+      playerZ: -48,
+      headingRad: 0,
+      speedKmh: 0,
+      isCar: false,
+      isDrifting: false,
+      isBoosting: false,
+      onSand: false,
+      lighting: preset,
+      quality: this.effectiveQuality,
+      activeGameplay: false,
+    });
 
     // Orbite cinématique fluide englobant Place de l'Indépendance (0,0) et Hôtel 2 Février (199,-110)
     const angle = this.elapsedSec * 0.14;
@@ -908,7 +943,6 @@ export class TgogoEngine {
       }
 
       this.syncVehicleMeshTransform();
-      this.updatePuffParticles(dt);
 
       this.sound.updateEngine(this.vehiclePhysics.rpmNormalized, true);
       this.sound.setDrifting(this.vehiclePhysics.isDrifting);
@@ -917,11 +951,25 @@ export class TgogoEngine {
 
     const [px, pz] = this.getActiveOutdoorPosition();
 
-    // Mise à jour environnement, trafic & missions
-    this.city.update(dt, this.elapsedSec, preset);
+    // Mise à jour environnement PBR/Volumétrique, particules, trafic & missions
+    this.lighting.followTarget(px, pz, this.elapsedSec);
+    this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
+    this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
     this.traffic.update(dt, px, pz, preset);
-    this.lighting.followTarget(px, pz);
+    this.particles.update(dt, {
+      playerX: px,
+      playerZ: pz,
+      headingRad: this.vehiclePhysics.headingRad,
+      speedKmh: this.vehiclePhysics.speedKmh,
+      isCar: this.playerVehicleRig.category === 'car',
+      isDrifting: !this.isOnFootOutdoor && this.vehiclePhysics.isDrifting,
+      isBoosting: !this.isOnFootOutdoor && this.vehiclePhysics.isBoosting,
+      onSand: !this.isOnFootOutdoor && this.vehiclePhysics.onSand,
+      lighting: preset,
+      quality: this.effectiveQuality,
+      activeGameplay: !this.isOnFootOutdoor,
+    });
 
     const tipBonusPct = this.vehiclePhysics.getStats().tipBonusPct;
     const mEvents = this.missions.update(dt, this.elapsedSec, px, pz, tipBonusPct, true);
@@ -1051,67 +1099,6 @@ export class TgogoEngine {
 
     rig.setBraking(p.isBraking);
     rig.setBoosting(p.isBoosting);
-  }
-
-  private updatePuffParticles(dt: number): void {
-    const p = this.vehiclePhysics;
-    const shouldEmit =
-      p.isDrifting || p.isBoosting || (p.onSand && p.speedKmh > 20);
-
-    if (shouldEmit) {
-      this.puffSpawnAccum += dt;
-      if (this.puffSpawnAccum >= 0.032) {
-        this.puffSpawnAccum = 0;
-        const slot = this.puffs.find((item) => !item.active);
-        if (slot) {
-          const backDist = this.playerVehicleRig.category === 'moto' ? 1.15 : 2.35;
-          slot.active = true;
-          slot.x = p.x - Math.sin(p.headingRad) * backDist + (Math.random() - 0.5) * 0.5;
-          slot.y = 0.25 + Math.random() * 0.15;
-          slot.z = p.z - Math.cos(p.headingRad) * backDist + (Math.random() - 0.5) * 0.5;
-          slot.vx = (Math.random() - 0.5) * 1.4;
-          slot.vy = 0.8 + Math.random() * 1.2;
-          slot.vz = (Math.random() - 0.5) * 1.4;
-          slot.age = 0;
-          slot.life = p.isBoosting ? 0.35 : 0.55;
-          slot.scale = p.isBoosting ? 1.15 : 0.85;
-        }
-      }
-    }
-
-    const mat = this.puffInst.material;
-    if (mat instanceof THREE.MeshBasicMaterial) {
-      mat.color.setHex(p.isBoosting ? 0x38bdf8 : p.onSand ? 0xe6c88c : 0xe2e8f0);
-    }
-
-    for (let i = 0; i < this.puffs.length; i += 1) {
-      const puff = this.puffs[i];
-      if (!puff) {
-        continue;
-      }
-      if (!puff.active) {
-        this.puffDummy.position.set(0, -100, 0);
-        this.puffDummy.scale.setScalar(0.001);
-      } else {
-        puff.age += dt;
-        if (puff.age >= puff.life) {
-          puff.active = false;
-          this.puffDummy.position.set(0, -100, 0);
-          this.puffDummy.scale.setScalar(0.001);
-        } else {
-          puff.x += puff.vx * dt;
-          puff.y += puff.vy * dt;
-          puff.z += puff.vz * dt;
-          const progress = puff.age / puff.life;
-          const s = puff.scale * (0.6 + progress * 1.25) * (1 - progress);
-          this.puffDummy.position.set(puff.x, puff.y, puff.z);
-          this.puffDummy.scale.setScalar(Math.max(0.01, s));
-        }
-      }
-      this.puffDummy.updateMatrix();
-      this.puffInst.setMatrixAt(i, this.puffDummy.matrix);
-    }
-    this.puffInst.instanceMatrix.needsUpdate = true;
   }
 
   private updateOutdoorCamera(dt: number): void {
@@ -1316,6 +1303,7 @@ export class TgogoEngine {
     this.input.dispose();
     this.sound.dispose();
     this.interiors.dispose();
+    this.postFx.dispose();
     this.playerVehicleRig.dispose();
     this.outdoorFootRig.dispose();
     this.outdoorRegistry.disposeAll();

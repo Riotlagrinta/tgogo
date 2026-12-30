@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { DisposableRegistry } from '../../DisposableRegistry';
+import { createVolumetricConeMaterial } from '../../graphics/VolumetricAndPostFx';
 import {
   type AnimatedBeaconHandle,
   type BuiltInterior,
@@ -32,17 +34,48 @@ export function buildHotelVipInterior(ctx: InteriorBuildContext): BuiltInterior 
   lobbyGlow.position.set(0, 6.4, 0);
   scene.add(lobbyGlow);
 
-  // Sol marbre beige/or répété
+  // Sol marbre beige/or PBR + Réflexion Planaire (Reflector 512×512 en 'auto'/'high', coupé en 'eco')
+  const usePlanarReflection = ctx.quality !== 'eco' && ctx.effectiveQuality !== 'eco';
+  if (usePlanarReflection) {
+    const mirrorGeo = registry.trackGeometry(new THREE.PlaneGeometry(halfW * 2 - 0.6, halfD * 2 - 0.6));
+    const reflector = new Reflector(mirrorGeo, {
+      color: 0x9b9284,
+      textureWidth: 512,
+      textureHeight: 512,
+      clipBias: 0.003,
+      multisample: 0,
+    });
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.y = -0.01;
+    scene.add(reflector);
+    registry.trackCallback(() => reflector.dispose());
+  }
+
   const marbleTex = ctx.textures.marbleFloor.clone();
   marbleTex.repeat.set(7, 7);
   marbleTex.needsUpdate = true;
   registry.trackTexture(marbleTex);
 
+  const marbleNorm = ctx.textures.marbleNormal.clone();
+  marbleNorm.repeat.set(7, 7);
+  marbleNorm.needsUpdate = true;
+  registry.trackTexture(marbleNorm);
+
+  const marbleRough = ctx.textures.marbleRoughness.clone();
+  marbleRough.repeat.set(7, 7);
+  marbleRough.needsUpdate = true;
+  registry.trackTexture(marbleRough);
+
   const floorMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({
       map: marbleTex,
-      roughness: 0.25,
-      metalness: 0.14,
+      normalMap: marbleNorm,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: marbleRough,
+      roughness: 0.35,
+      metalness: 0.16,
+      transparent: usePlanarReflection,
+      opacity: usePlanarReflection ? 0.72 : 1.0,
     })
   );
   const floor = new THREE.Mesh(registry.trackGeometry(new THREE.PlaneGeometry(halfW * 2, halfD * 2)), floorMat);
@@ -108,7 +141,7 @@ export function buildHotelVipInterior(ctx: InteriorBuildContext): BuiltInterior 
   panoramicWindow.position.set(0, ceilingH * 0.5, -halfD + 0.15);
   scene.add(panoramicWindow);
 
-  // Montants dorés de la baie vitrée
+  // Montants dorés de la baie vitrée + rayons de lumière volumétriques traversant la baie
   for (let x = -10; x <= 10; x += 4) {
     const mullion = new THREE.Mesh(
       registry.trackGeometry(new THREE.BoxGeometry(0.24, ceilingH, 0.3)),
@@ -116,6 +149,17 @@ export function buildHotelVipInterior(ctx: InteriorBuildContext): BuiltInterior 
     );
     mullion.position.set(x, ceilingH * 0.5, -halfD + 0.15);
     scene.add(mullion);
+  }
+
+  if (usePlanarReflection) {
+    const shaftMat = registry.trackMaterial(createVolumetricConeMaterial(0xffe6b3, 0.15));
+    const shaftGeo = registry.trackGeometry(new THREE.CylinderGeometry(1.1, 2.8, 9.5, 12, 1, true));
+    for (const sx of [-6.5, 0, 6.5]) {
+      const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+      shaft.position.set(sx, 3.8, -halfD + 2.8);
+      shaft.rotation.x = 0.55;
+      scene.add(shaft);
+    }
   }
 
   // Skyline de Lomé stylisée derrière la baie panoramique

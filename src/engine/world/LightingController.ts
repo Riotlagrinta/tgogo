@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import type { LightingPreset, QualityPreset } from '../../shared/types';
 import type { DisposableRegistry } from '../DisposableRegistry';
+import { SkyHdriController } from '../graphics/SkyHdriController';
 
 interface LightingConfig {
-  skyTop: number;
-  skyHorizon: number;
   fogColor: number;
   fogNear: number;
   fogFar: number;
@@ -13,97 +12,77 @@ interface LightingConfig {
   hemiIntensity: number;
   sunColor: number;
   sunIntensity: number;
-  sunOffset: [number, number, number];
+  sunDistance: number;
   ambientColor: number;
   ambientIntensity: number;
   emissiveStrength: number;
   nightFactor: number;
-  sunDiscColor: number;
-  sunDiscScale: number;
 }
 
 const LIGHTING_CONFIGS: Record<LightingPreset, LightingConfig> = {
   sun: {
-    skyTop: 0x1e88e5,
-    skyHorizon: 0x9be2ff,
-    fogColor: 0xbfe7fb,
-    fogNear: 260,
-    fogFar: 1350,
+    fogColor: 0xb6e2f8,
+    fogNear: 280,
+    fogFar: 1450,
     hemiSky: 0xdff5ff,
-    hemiGround: 0x9a7b56,
-    hemiIntensity: 1.05,
-    sunColor: 0xfff5dd,
-    sunIntensity: 1.85,
-    sunOffset: [120, 180, -90],
+    hemiGround: 0x9b7a52,
+    hemiIntensity: 0.92,
+    sunColor: 0xfff3d6,
+    sunIntensity: 2.05,
+    sunDistance: 210,
     ambientColor: 0xe6f2ff,
-    ambientIntensity: 0.25,
+    ambientIntensity: 0.16,
     emissiveStrength: 0.04,
     nightFactor: 0,
-    sunDiscColor: 0xfff8cc,
-    sunDiscScale: 1,
   },
   sunset: {
-    skyTop: 0x3b1f5c,
-    skyHorizon: 0xff8a4c,
-    fogColor: 0xe38a63,
-    fogNear: 220,
-    fogFar: 1200,
+    fogColor: 0xe48058,
+    fogNear: 230,
+    fogFar: 1250,
     hemiSky: 0xffb38a,
-    hemiGround: 0x4b2e3d,
-    hemiIntensity: 0.9,
-    sunColor: 0xff9a44,
-    sunIntensity: 1.55,
-    sunOffset: [-170, 62, 110],
-    ambientColor: 0x6d3c5c,
-    ambientIntensity: 0.32,
-    emissiveStrength: 0.55,
+    hemiGround: 0x4b2a3c,
+    hemiIntensity: 0.85,
+    sunColor: 0xff9d4a,
+    sunIntensity: 1.85,
+    sunDistance: 220,
+    ambientColor: 0x6b3a58,
+    ambientIntensity: 0.24,
+    emissiveStrength: 0.62,
     nightFactor: 0.55,
-    sunDiscColor: 0xffc168,
-    sunDiscScale: 1.4,
   },
   night: {
-    // Nuit bleu profond atlantique : lisible, vibrante, jamais noir bouché
-    skyTop: 0x07122a,
-    skyHorizon: 0x18305a,
-    fogColor: 0x112344,
-    fogNear: 190,
-    fogFar: 1050,
-    hemiSky: 0x4f7cc4,
-    hemiGround: 0x1c2338,
-    hemiIntensity: 0.78,
+    // Nuit bleu profond atlantique : lisible, vibrante, néons & phares éclatants
+    fogColor: 0x112446,
+    fogNear: 195,
+    fogFar: 1080,
+    hemiSky: 0x4d7ac4,
+    hemiGround: 0x1a2238,
+    hemiIntensity: 0.7,
     sunColor: 0x9ec5ff,
-    sunIntensity: 0.68,
-    sunOffset: [-95, 130, 85],
-    ambientColor: 0x263f73,
-    ambientIntensity: 0.45,
-    emissiveStrength: 1.35,
+    sunIntensity: 0.74,
+    sunDistance: 190,
+    ambientColor: 0x223b6e,
+    ambientIntensity: 0.36,
+    emissiveStrength: 1.5,
     nightFactor: 1,
-    sunDiscColor: 0xdbeafe,
-    sunDiscScale: 0.72,
   },
 };
 
-const SHADOW_FRUSTUM_HALF = 110;
+const SHADOW_FRUSTUM_HALF = 95;
 
 /**
- * Contrôleur d'ambiance lumineuse live ('sun' | 'sunset' | 'night') optimisé GPU modeste :
- * - 1 seule DirectionalLight (shadow map 1024 / 512 en 'eco') qui suit le joueur (snap texel)
- * - Dôme céleste dégradé léger (zéro post-processing / EffectComposer)
- * - Pilotage centralisé des matériaux émissifs (fenêtres, enseignes) et halos nocturnes
+ * Contrôleur d'ambiance lumineuse Ultra Engine ('sun' | 'sunset' | 'night') :
+ * - Synchronise SkyHdriController (Dôme atmosphérique GLSL + HDRI IBL via PMREMGenerator)
+ * - 1 seule DirectionalLight PCFSoftShadowMap (512 eco / 1024 auto / 2048 high),
+ *   frustum serré ±95 m snapé au texel, shadow.radius = 3.2 pour ombres douces sans scintillement
+ * - Pilotage centralisé des matériaux émissifs et halos/cônes nocturnes
  */
 export class LightingController {
   private readonly scene: THREE.Scene;
+  private readonly skyHdri: SkyHdriController;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly ambientLight: THREE.AmbientLight;
-  private readonly skyMesh: THREE.Mesh;
-  private readonly skyUniforms: {
-    topColor: { value: THREE.Color };
-    horizonColor: { value: THREE.Color };
-    bottomColor: { value: THREE.Color };
-  };
-  private readonly sunDisc: THREE.Mesh;
-  private readonly sunDiscMat: THREE.MeshBasicMaterial;
   private readonly fog: THREE.Fog;
 
   private readonly emissiveMaterials = new Map<THREE.MeshStandardMaterial, number>();
@@ -111,89 +90,49 @@ export class LightingController {
 
   private currentPreset: LightingPreset = 'sun';
   private shadowMapSize = 1024;
-  private sunOffset = new THREE.Vector3(120, 180, -90);
+  private sunOffset = new THREE.Vector3(96, 165, -88);
 
-  constructor(scene: THREE.Scene, registry: DisposableRegistry) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    registry: DisposableRegistry
+  ) {
     this.scene = scene;
 
-    this.fog = new THREE.Fog(0xbfe7fb, 260, 1350);
-    this.scene.fog = this.fog;
-    this.scene.background = new THREE.Color(0xbfe7fb);
+    // Force PCFSoftShadowMap & ACES Filmic Tone Mapping sur le renderer
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
 
-    this.hemiLight = new THREE.HemisphereLight(0xdff5ff, 0x9a7b56, 1.05);
+    this.fog = new THREE.Fog(0xb6e2f8, 280, 1450);
+    this.scene.fog = this.fog;
+    this.scene.background = new THREE.Color(0xb6e2f8);
+
+    this.skyHdri = new SkyHdriController(renderer, scene, registry);
+    registry.trackCallback(() => this.skyHdri.dispose());
+
+    this.hemiLight = new THREE.HemisphereLight(0xdff5ff, 0x9b7a52, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.ambientLight = new THREE.AmbientLight(0xe6f2ff, 0.25);
+    this.ambientLight = new THREE.AmbientLight(0xe6f2ff, 0.16);
     this.scene.add(this.ambientLight);
 
-    // 1 seule DirectionalLight pour toute la ville
-    this.sunLight = new THREE.DirectionalLight(0xfff5dd, 1.85);
+    // 1 seule DirectionalLight avec ombres douces calibrées
+    this.sunLight = new THREE.DirectionalLight(0xfff3d6, 2.05);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
-    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.near = 18;
     this.sunLight.shadow.camera.far = 520;
     this.sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
     this.sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
     this.sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
     this.sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
+    this.sunLight.shadow.radius = 3.2;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
-
-    // Dôme céleste Shader léger (1 draw call)
-    this.skyUniforms = {
-      topColor: { value: new THREE.Color(0x1e88e5) },
-      horizonColor: { value: new THREE.Color(0x9be2ff) },
-      bottomColor: { value: new THREE.Color(0x7cc6e8) },
-    };
-
-    const skyGeo = registry.trackGeometry(new THREE.SphereGeometry(2400, 20, 12));
-    const skyMat = registry.trackMaterial(
-      new THREE.ShaderMaterial({
-        uniforms: this.skyUniforms,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        vertexShader: `
-          varying vec3 vWorldDir;
-          void main() {
-            vWorldDir = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 topColor;
-          uniform vec3 horizonColor;
-          uniform vec3 bottomColor;
-          varying vec3 vWorldDir;
-          void main() {
-            float h = vWorldDir.y;
-            vec3 col = h >= 0.0
-              ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55))
-              : mix(horizonColor, bottomColor, clamp(-h * 3.0, 0.0, 1.0));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      })
-    );
-    this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
-    this.skyMesh.frustumCulled = false;
-    this.skyMesh.renderOrder = -10;
-    this.scene.add(this.skyMesh);
-
-    // Disque solaire / lunaire discret
-    const discGeo = registry.trackGeometry(new THREE.CircleGeometry(72, 24));
-    this.sunDiscMat = registry.trackMaterial(
-      new THREE.MeshBasicMaterial({
-        color: 0xfff8cc,
-        fog: false,
-        depthWrite: false,
-      })
-    );
-    this.sunDisc = new THREE.Mesh(discGeo, this.sunDiscMat);
-    this.sunDisc.frustumCulled = false;
-    this.scene.add(this.sunDisc);
 
     this.applyPreset('sun');
   }
@@ -222,13 +161,15 @@ export class LightingController {
     return LIGHTING_CONFIGS[this.currentPreset].nightFactor;
   }
 
+  public getSunDirection(): THREE.Vector3 {
+    return this.skyHdri.getSunDirection();
+  }
+
   public applyPreset(preset: LightingPreset): void {
     this.currentPreset = preset;
     const cfg = LIGHTING_CONFIGS[preset];
 
-    this.skyUniforms.topColor.value.setHex(cfg.skyTop);
-    this.skyUniforms.horizonColor.value.setHex(cfg.skyHorizon);
-    this.skyUniforms.bottomColor.value.setHex(cfg.fogColor);
+    this.skyHdri.applyPreset(preset);
 
     this.fog.color.setHex(cfg.fogColor);
     this.fog.near = cfg.fogNear;
@@ -246,10 +187,9 @@ export class LightingController {
 
     this.sunLight.color.setHex(cfg.sunColor);
     this.sunLight.intensity = cfg.sunIntensity;
-    this.sunOffset.set(cfg.sunOffset[0], cfg.sunOffset[1], cfg.sunOffset[2]);
-
-    this.sunDiscMat.color.setHex(cfg.sunDiscColor);
-    this.sunDisc.scale.setScalar(cfg.sunDiscScale);
+    this.sunOffset
+      .copy(this.skyHdri.getSunDirection())
+      .multiplyScalar(cfg.sunDistance);
 
     for (const [mat, scale] of this.emissiveMaterials) {
       mat.emissiveIntensity = cfg.emissiveStrength * scale;
@@ -261,8 +201,11 @@ export class LightingController {
     }
   }
 
-  public setShadowQuality(quality: Exclude<QualityPreset, 'auto'>): void {
-    const targetSize = quality === 'eco' ? 512 : 1024;
+  /**
+   * Résolution shadow map par preset : 512 ('eco'), 1024 ('auto'), 2048 ('high').
+   */
+  public setShadowQuality(preset: QualityPreset): void {
+    const targetSize = preset === 'eco' ? 512 : preset === 'high' ? 2048 : 1024;
     if (targetSize === this.shadowMapSize) {
       return;
     }
@@ -276,9 +219,9 @@ export class LightingController {
   }
 
   /**
-   * Aligne le frustum d'ombre sur la position du joueur (snapé au texel pour éviter le scintillement).
+   * Aligne le frustum d'ombre ±95 m sur le joueur (snapé au texel) et anime les nuages du ciel.
    */
-  public followTarget(x: number, z: number): void {
+  public followTarget(x: number, z: number, elapsedSec = 0): void {
     const worldUnitsPerTexel = (SHADOW_FRUSTUM_HALF * 2) / this.shadowMapSize;
     const snappedX = Math.round(x / worldUnitsPerTexel) * worldUnitsPerTexel;
     const snappedZ = Math.round(z / worldUnitsPerTexel) * worldUnitsPerTexel;
@@ -286,15 +229,11 @@ export class LightingController {
     this.sunLight.target.position.set(snappedX, 0, snappedZ);
     this.sunLight.position.set(
       snappedX + this.sunOffset.x,
-      this.sunOffset.y,
+      Math.max(48, this.sunOffset.y),
       snappedZ + this.sunOffset.z
     );
     this.sunLight.target.updateMatrixWorld();
 
-    this.skyMesh.position.set(x, 0, z);
-
-    const sunDir = this.sunOffset.clone().normalize().multiplyScalar(1700);
-    this.sunDisc.position.set(x + sunDir.x, Math.max(80, sunDir.y), z + sunDir.z);
-    this.sunDisc.lookAt(x, 0, z);
+    this.skyHdri.update(elapsedSec, x, z);
   }
 }

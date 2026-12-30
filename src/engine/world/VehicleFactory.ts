@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OUTFITS, VEHICLES } from '../../shared/catalog';
 import type { OutfitId, VehicleCategory, VehicleId } from '../../shared/types';
 import { DisposableRegistry } from '../DisposableRegistry';
+import { createVolumetricConeMaterial } from '../graphics/VolumetricAndPostFx';
 import type { ProceduralTextures } from './ProceduralTextures';
 
 export interface CharacterRig {
@@ -191,6 +192,21 @@ export function createCharacterMesh(
   rightLeg.add(new THREE.Mesh(legGeo, pantsMat), new THREE.Mesh(footGeo, shoeMat));
   root.add(rightLeg);
 
+  // Ombre de contact AO douce sous le piéton (masquée lorsque le pilote est assis sur la moto)
+  const footShadowGeo = registry.trackGeometry(new THREE.PlaneGeometry(0.95, 0.95));
+  footShadowGeo.rotateX(-Math.PI / 2);
+  const footShadowMat = registry.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    })
+  );
+  const footShadow = new THREE.Mesh(footShadowGeo, footShadowMat);
+  footShadow.position.y = 0.03;
+  root.add(footShadow);
+
   const setOutfit = (nextId: OutfitId): void => {
     const spec = OUTFITS[nextId];
     torsoMat.color.set(spec.primaryColor);
@@ -216,6 +232,7 @@ export function createCharacterMesh(
   setOutfit(outfitId);
 
   const setSeatedPose = (seated: boolean): void => {
+    footShadow.visible = !seated;
     if (seated) {
       leftLeg.rotation.x = -0.82;
       rightLeg.rotation.x = -0.82;
@@ -321,27 +338,60 @@ export function createVehicleMesh(
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
+  // Ombre de contact AO douce ancrant le véhicule au sol (reste à plat même en virage/wheelie)
+  const contactW = spec.dimensions.width * (spec.category === 'moto' ? 1.55 : 1.32);
+  const contactL = spec.dimensions.length * 1.24;
+  const contactGeo = registry.trackGeometry(new THREE.PlaneGeometry(contactW, contactL));
+  contactGeo.rotateX(-Math.PI / 2);
+  const contactMat = registry.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  const contactShadow = new THREE.Mesh(contactGeo, contactMat);
+  contactShadow.position.set(0, 0.075, 0);
+  contactShadow.renderOrder = 1;
+  root.add(contactShadow);
+
+  // Carrosserie Physical Clearcoat : reflets directs du ciel HDRI de Lomé !
   const paintMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(colorHex ?? spec.defaultColor),
-      roughness: 0.34,
-      metalness: 0.28,
+      roughness: 0.28,
+      metalness: 0.32,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.4,
     })
   );
   const darkMetalMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.65, metalness: 0.55 })
+    new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.58, metalness: 0.6 })
   );
   const chromeMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.85 })
+    new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.18,
+      metalness: 0.92,
+      envMapIntensity: 1.5,
+    })
   );
   const seatMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 })
   );
+  // Vitres translucides Fresnel haute brillance
   const glassMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.12,
-      metalness: 0.78,
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0f1c2e,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.08,
+      metalness: 0.15,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.65,
     })
   );
   const headlightMat = registry.trackMaterial(
@@ -360,16 +410,8 @@ export function createVehicleMesh(
       roughness: 0.35,
     })
   );
-  const beamMat = registry.trackMaterial(
-    new THREE.MeshBasicMaterial({
-      color: 0xfff4bd,
-      transparent: true,
-      opacity: 0.0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
+  // Cône de phares volumétrique Fresnel sans arête dure
+  const beamMat = registry.trackMaterial(createVolumetricConeMaterial(0xfff4bd, 0.0));
   const nitroMat = registry.trackMaterial(
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -390,6 +432,23 @@ export function createVehicleMesh(
   registry.trackCallback(() => {
     isDisposed = true;
   });
+
+  // Vrai projecteur dynamique nocturne (éclaire le relief du bitume devant le véhicule sans coût d'ombre)
+  const nightHeadlight = new THREE.SpotLight(0xfff1c2, 0, 44, Math.PI / 4.1, 0.68, 1.45);
+  nightHeadlight.position.set(0, 1.05, spec.category === 'moto' ? 0.92 : spec.dimensions.length * 0.48);
+  const nightHeadlightTarget = new THREE.Object3D();
+  nightHeadlightTarget.position.set(0, 0, 16);
+  nightHeadlight.target = nightHeadlightTarget;
+  nightHeadlight.visible = false;
+  nightHeadlight.userData.keepWithGlb = true;
+  nightHeadlightTarget.userData.keepWithGlb = true;
+  bodyGroup.add(nightHeadlight, nightHeadlightTarget);
+
+  const nightTaillightGlow = new THREE.PointLight(0xff2a2a, 0, 4.5, 1.8);
+  nightTaillightGlow.position.set(0, 0.82, spec.category === 'moto' ? -1.15 : -spec.dimensions.length * 0.54);
+  nightTaillightGlow.visible = false;
+  nightTaillightGlow.userData.keepWithGlb = true;
+  bodyGroup.add(nightTaillightGlow);
 
   const addHeadlightBeam = (parent: THREE.Object3D, x: number, y: number, z: number, len: number): void => {
     const coneGeo = registry.trackGeometry(new THREE.ConeGeometry(len * 0.26, len, 10, 1, true));
@@ -784,8 +843,16 @@ export function createVehicleMesh(
     },
     setNightLights(intensity: number) {
       const clamped = Math.max(0, Math.min(1, intensity));
-      headlightMat.emissiveIntensity = 0.25 + clamped * 1.9;
-      beamMat.opacity = clamped * 0.22;
+      headlightMat.emissiveIntensity = 0.25 + clamped * 2.1;
+      const uOpacity = beamMat.uniforms.uOpacity;
+      if (uOpacity) {
+        uOpacity.value = clamped * 0.34;
+      }
+      const lightsOn = clamped > 0.05;
+      nightHeadlight.visible = lightsOn;
+      nightHeadlight.intensity = clamped * 55;
+      nightTaillightGlow.visible = lightsOn;
+      nightTaillightGlow.intensity = clamped * 2.4;
     },
     setBraking(braking: boolean) {
       brakeLightMat.emissiveIntensity = braking ? 2.2 : 0.35;

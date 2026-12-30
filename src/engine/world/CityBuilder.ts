@@ -9,6 +9,11 @@ import type {
   Vec2Tuple,
 } from '../../shared/types';
 import type { DisposableRegistry } from '../DisposableRegistry';
+import {
+  type OceanShaderHandle,
+  createOceanShaderMaterial,
+  createVolumetricConeMaterial,
+} from '../graphics/VolumetricAndPostFx';
 import type { LightingController } from './LightingController';
 import type { ProceduralTextures } from './ProceduralTextures';
 
@@ -131,7 +136,6 @@ function buildRoadRibbonGeometry(road: MapRoad, yOffset: number): THREE.BufferGe
     tx /= tLen;
     tz /= tLen;
 
-    // Normale latérale sur le plan XZ
     const nx = -tz;
     const nz = tx;
 
@@ -179,12 +183,10 @@ function buildRoadRibbonGeometry(road: MapRoad, yOffset: number): THREE.BufferGe
     const v0 = d0 * uvScaleV;
     const v1 = d1 * uvScaleV;
 
-    // Triangle 1 (winding vers +Y)
     pushVertex(l0[0], l0[1], 0, v0);
     pushVertex(r1[0], r1[1], 1, v1);
     pushVertex(r0[0], r0[1], 1, v0);
 
-    // Triangle 2
     pushVertex(l0[0], l0[1], 0, v0);
     pushVertex(l1[0], l1[1], 0, v1);
     pushVertex(r1[0], r1[1], 1, v1);
@@ -197,6 +199,10 @@ function buildRoadRibbonGeometry(road: MapRoad, yOffset: number): THREE.BufferGe
   return geo;
 }
 
+/**
+ * Extrude un bâtiment OSM en murs + toit avec AO bakée en vertex colors (0.58 au sol -> 1.0 au sommet)
+ * pour ancrer réalistement les 4 000 bâtiments sur la rue à 0 ms GPU !
+ */
 function buildBuildingParts(
   building: MapBuilding,
   wallColorTmp: THREE.Color,
@@ -207,7 +213,6 @@ function buildBuildingParts(
     return null;
   }
 
-  // Uniformise le sens pour garantir des normales orientées vers l'extérieur
   const area = signedAreaXZ(pts);
   if (Math.abs(area) < 4) {
     return null;
@@ -227,6 +232,7 @@ function buildBuildingParts(
   let wp = 0;
   let wu = 0;
   const uvMeters = 12;
+  const GROUND_AO = 0.58;
 
   const pushWallVert = (
     x: number,
@@ -235,7 +241,8 @@ function buildBuildingParts(
     nx: number,
     nz: number,
     u: number,
-    v: number
+    v: number,
+    aoFactor: number
   ): void => {
     wallPositions[wp] = x;
     wallPositions[wp + 1] = y;
@@ -243,9 +250,9 @@ function buildBuildingParts(
     wallNormals[wp] = nx;
     wallNormals[wp + 1] = 0;
     wallNormals[wp + 2] = nz;
-    wallColors[wp] = wallColorTmp.r;
-    wallColors[wp + 1] = wallColorTmp.g;
-    wallColors[wp + 2] = wallColorTmp.b;
+    wallColors[wp] = wallColorTmp.r * aoFactor;
+    wallColors[wp + 1] = wallColorTmp.g * aoFactor;
+    wallColors[wp + 2] = wallColorTmp.b * aoFactor;
     wp += 3;
     wallUvs[wu] = u;
     wallUvs[wu + 1] = v;
@@ -261,21 +268,20 @@ function buildBuildingParts(
     const dx = b[0] - a[0];
     const dz = b[1] - a[1];
     const segLen = Math.hypot(dx, dz) || 1;
-    // Avec aire > 0 en XZ, la normale sortante est (+dz, 0, -dx)
     const nx = dz / segLen;
     const nz = -dx / segLen;
     const uSpan = segLen / uvMeters;
     const vSpan = h / uvMeters;
 
-    // Triangle 1 (A_bot, B_top, B_bot) => normale sortante
-    pushWallVert(a[0], 0, a[1], nx, nz, 0, 0);
-    pushWallVert(b[0], h, b[1], nx, nz, uSpan, vSpan);
-    pushWallVert(b[0], 0, b[1], nx, nz, uSpan, 0);
+    // Triangle 1 (A_bot, B_top, B_bot) avec gradient d'occlusion ambiante sol->sommet
+    pushWallVert(a[0], 0, a[1], nx, nz, 0, 0, GROUND_AO);
+    pushWallVert(b[0], h, b[1], nx, nz, uSpan, vSpan, 1.0);
+    pushWallVert(b[0], 0, b[1], nx, nz, uSpan, 0, GROUND_AO);
 
     // Triangle 2 (A_bot, A_top, B_top)
-    pushWallVert(a[0], 0, a[1], nx, nz, 0, 0);
-    pushWallVert(a[0], h, a[1], nx, nz, 0, vSpan);
-    pushWallVert(b[0], h, b[1], nx, nz, uSpan, vSpan);
+    pushWallVert(a[0], 0, a[1], nx, nz, 0, 0, GROUND_AO);
+    pushWallVert(a[0], h, a[1], nx, nz, 0, vSpan, 1.0);
+    pushWallVert(b[0], h, b[1], nx, nz, uSpan, vSpan, 1.0);
   }
 
   const wallGeo = new THREE.BufferGeometry();
@@ -284,7 +290,6 @@ function buildBuildingParts(
   wallGeo.setAttribute('uv', new THREE.BufferAttribute(wallUvs, 2));
   wallGeo.setAttribute('color', new THREE.BufferAttribute(wallColors, 3));
 
-  // Triangulation du toit terrasse
   const contour = ordered.map((p) => new THREE.Vector2(p[0], p[1]));
   const faces = THREE.ShapeUtils.triangulateShape(contour, []);
   if (faces.length === 0) {
@@ -328,7 +333,6 @@ function buildBuildingParts(
     if (!p0 || !p1 || !p2) {
       continue;
     }
-    // Vérifie la composante Y du produit vectoriel pour forcer une normale +Y
     const ny = (p1[1] - p0[1]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[1] - p0[1]);
     if (ny >= 0) {
       pushRoofVert(p0[0], p0[1]);
@@ -416,21 +420,18 @@ function buildPolygonFlatGeometry(
 }
 
 /**
- * Construit toute la ville OSM de Lomé en respectant un budget strict (< 80 draw calls) :
- * - Sol urbain + Plage dorée + Océan Atlantique animé au Sud
+ * Construit toute la ville OSM de Lomé (TGOGO Ultra Engine, < 95 draw calls) :
+ * - Sol urbain organique PBR sans couture + Plage PBR + Océan Atlantique Translucide Fresnel GLSL
  * - Parcs fusionnés en 1 seul Mesh
- * - Routes OSM fusionnées par classe via mergeGeometries
- * - 4 000 bâtiments OSM fusionnés en 16 chunks 4×4 (murs + toits)
- * - Props loméens (cocotiers, lampadaires + halos nuit, piles de pneus) en InstancedMesh
+ * - Routes OSM PBR (normal + roughness traces pneus) fusionnées par classe via mergeGeometries
+ * - 4 000 bâtiments OSM PBR + AO bakée en vertex colors sur 16 chunks 4×4
+ * - Arbres tropicaux feuillus multi-couronnes alphaTest + lampadaires volumétriques + piles de pneus en InstancedMesh
  */
 export class CityBuilder {
   public readonly group = new THREE.Group();
 
-  private oceanMesh: THREE.Mesh | null = null;
-  private oceanBaseZ: Float32Array | null = null;
-  private foamMesh: THREE.Mesh | null = null;
-  private oceanMat: THREE.MeshStandardMaterial | null = null;
-  private streetHaloMat: THREE.MeshBasicMaterial | null = null;
+  private oceanHandle: OceanShaderHandle | null = null;
+  private streetConeMat: THREE.ShaderMaterial | null = null;
   private streetBulbMat: THREE.MeshStandardMaterial | null = null;
 
   constructor(
@@ -442,7 +443,7 @@ export class CityBuilder {
     this.group.name = 'LomeCity';
 
     this.buildTerrainBeachAndOcean(mapData, textures, registry);
-    this.buildParks(mapData, registry);
+    this.buildParks(mapData, textures, registry);
     this.buildRoads(mapData, textures, registry);
     this.buildChunkedBuildings(mapData, textures, lighting, registry);
     this.buildLomeProps(mapData, textures, lighting, registry);
@@ -459,15 +460,31 @@ export class CityBuilder {
     const width = b.maxX - b.minX + 1400;
     const depth = b.maxZ - b.minZ + 1400;
 
-    // 1. Sol urbain de base avec texture procédurale subtile latérite / dalles chaudes de Lomé
-    const urbanGroundTex = this.createUrbanGroundTexture(registry);
+    // 1. Sol urbain organique PBR (latérite + végétation tuilable sans effet damier)
+    const groundMap = textures.urbanGroundMap.clone();
+    groundMap.repeat.set(92, 92);
+    groundMap.needsUpdate = true;
+    registry.trackTexture(groundMap);
+
+    const groundNormal = textures.urbanGroundNormal.clone();
+    groundNormal.repeat.set(92, 92);
+    groundNormal.needsUpdate = true;
+    registry.trackTexture(groundNormal);
+
+    const groundRough = textures.urbanGroundRoughness.clone();
+    groundRough.repeat.set(92, 92);
+    groundRough.needsUpdate = true;
+    registry.trackTexture(groundRough);
+
     const groundGeo = registry.trackGeometry(new THREE.PlaneGeometry(width, depth));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
-        map: urbanGroundTex,
-        color: 0xe6d9c2,
-        roughness: 0.95,
+        map: groundMap,
+        normalMap: groundNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: groundRough,
+        roughness: 1.0,
         metalness: 0.0,
       })
     );
@@ -476,7 +493,7 @@ export class CityBuilder {
     groundMesh.receiveShadow = true;
     this.group.add(groundMesh);
 
-    // 2. Plage de sable doré suivant le vrai trait de côte OSM
+    // 2. Plage de sable doré PBR suivant le vrai trait de côte OSM
     const coastSteps = 44;
     const xStart = b.minX - 600;
     const xEnd = b.maxX + 600;
@@ -490,22 +507,22 @@ export class CityBuilder {
       const x = xStart + (xEnd - xStart) * t;
       const cz = sampleCoastlineZ(x, mapData.coastline);
       const zNorth = cz - 215;
-      const zSouth = cz + 30;
+      const zSouth = cz + 55; // Prolongé sous l'eau peu profonde pour la translucidité côtière
 
       const baseV = i * 2;
       beachPos[baseV * 3] = x;
       beachPos[baseV * 3 + 1] = 0.008;
       beachPos[baseV * 3 + 2] = zNorth;
       beachNorm[baseV * 3 + 1] = 1;
-      beachUv[baseV * 2] = t * 28;
+      beachUv[baseV * 2] = t * 34;
       beachUv[baseV * 2 + 1] = 0;
 
       beachPos[(baseV + 1) * 3] = x;
-      beachPos[(baseV + 1) * 3 + 1] = -0.14;
+      beachPos[(baseV + 1) * 3 + 1] = -0.35;
       beachPos[(baseV + 1) * 3 + 2] = zSouth;
       beachNorm[(baseV + 1) * 3 + 1] = 1;
-      beachUv[(baseV + 1) * 2] = t * 28;
-      beachUv[(baseV + 1) * 2 + 1] = 4;
+      beachUv[(baseV + 1) * 2] = t * 34;
+      beachUv[(baseV + 1) * 2 + 1] = 5;
 
       if (i < coastSteps) {
         const a = baseV;
@@ -525,8 +542,10 @@ export class CityBuilder {
     const beachMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
         map: textures.sandTexture,
-        color: 0xf4dca5,
-        roughness: 0.94,
+        normalMap: textures.sandNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: textures.sandRoughness,
+        roughness: 1.0,
         metalness: 0.02,
       })
     );
@@ -534,9 +553,9 @@ export class CityBuilder {
     beachMesh.receiveShadow = true;
     this.group.add(beachMesh);
 
-    // 3. Océan Atlantique (Sud, +Z après coastline) avec bande d'écume + vagues animées
-    const oceanCols = 36;
-    const oceanRows = 12;
+    // 3. Océan Atlantique Translucide & Réfléchissant (Shader Fresnel temps réel + écume côtière intégrée)
+    const oceanCols = 42;
+    const oceanRows = 16;
     const oceanVerts = (oceanCols + 1) * (oceanRows + 1);
     const oceanPos = new Float32Array(oceanVerts * 3);
     const oceanNorm = new Float32Array(oceanVerts * 3);
@@ -545,18 +564,20 @@ export class CityBuilder {
 
     for (let r = 0; r <= oceanRows; r += 1) {
       const rt = r / oceanRows;
+      // Répartition non linéaire : plus dense près du rivage pour de belles vagues côtières
+      const distOffshore = Math.pow(rt, 1.55) * 1650;
       for (let c = 0; c <= oceanCols; c += 1) {
         const ct = c / oceanCols;
         const x = xStart + (xEnd - xStart) * ct;
         const cz = sampleCoastlineZ(x, mapData.coastline);
-        const z = cz - 8 + rt * 1550;
+        const z = cz - 14 + distOffshore;
         const idx = r * (oceanCols + 1) + c;
         oceanPos[idx * 3] = x;
-        oceanPos[idx * 3 + 1] = -0.1;
+        oceanPos[idx * 3 + 1] = -0.05;
         oceanPos[idx * 3 + 2] = z;
         oceanNorm[idx * 3 + 1] = 1;
-        oceanUv[idx * 2] = ct * 32;
-        oceanUv[idx * 2 + 1] = rt * 22;
+        oceanUv[idx * 2] = ct;
+        oceanUv[idx * 2 + 1] = rt; // 0 = rivage, 1 = large
 
         if (r < oceanRows && c < oceanCols) {
           const i0 = idx;
@@ -573,57 +594,18 @@ export class CityBuilder {
     oceanGeo.setAttribute('normal', new THREE.BufferAttribute(oceanNorm, 3));
     oceanGeo.setAttribute('uv', new THREE.BufferAttribute(oceanUv, 2));
     oceanGeo.setIndex(oceanIndices);
-    this.oceanBaseZ = new Float32Array(oceanVerts);
-    for (let i = 0; i < oceanVerts; i += 1) {
-      this.oceanBaseZ[i] = oceanPos[i * 3 + 2] ?? 0;
-    }
 
-    this.oceanMat = registry.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0x0b7fa8,
-        roughness: 0.28,
-        metalness: 0.22,
-      })
-    );
-    this.oceanMesh = new THREE.Mesh(oceanGeo, this.oceanMat);
-    this.oceanMesh.receiveShadow = false;
-    this.group.add(this.oceanMesh);
-
-    // Ligne d'écume blanche côtière (1 draw call)
-    const foamPos = new Float32Array((coastSteps + 1) * 2 * 3);
-    const foamIdx: number[] = [];
-    for (let i = 0; i <= coastSteps; i += 1) {
-      const t = i / coastSteps;
-      const x = xStart + (xEnd - xStart) * t;
-      const cz = sampleCoastlineZ(x, mapData.coastline);
-      const baseV = i * 2;
-      foamPos[baseV * 3] = x;
-      foamPos[baseV * 3 + 1] = -0.02;
-      foamPos[baseV * 3 + 2] = cz - 14;
-      foamPos[(baseV + 1) * 3] = x;
-      foamPos[(baseV + 1) * 3 + 1] = -0.02;
-      foamPos[(baseV + 1) * 3 + 2] = cz + 6;
-      if (i < coastSteps) {
-        foamIdx.push(baseV, baseV + 1, baseV + 3, baseV, baseV + 3, baseV + 2);
-      }
-    }
-    const foamGeo = registry.trackGeometry(new THREE.BufferGeometry());
-    foamGeo.setAttribute('position', new THREE.BufferAttribute(foamPos, 3));
-    foamGeo.setIndex(foamIdx);
-    foamGeo.computeVertexNormals();
-    const foamMat = registry.trackMaterial(
-      new THREE.MeshBasicMaterial({
-        color: 0xe0f7ff,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-      })
-    );
-    this.foamMesh = new THREE.Mesh(foamGeo, foamMat);
-    this.group.add(this.foamMesh);
+    this.oceanHandle = createOceanShaderMaterial(registry);
+    const oceanMesh = new THREE.Mesh(oceanGeo, this.oceanHandle.material);
+    oceanMesh.renderOrder = 2;
+    this.group.add(oceanMesh);
   }
 
-  private buildParks(mapData: MapData, registry: DisposableRegistry): void {
+  private buildParks(
+    mapData: MapData,
+    textures: ProceduralTextures,
+    registry: DisposableRegistry
+  ): void {
     const parkGeos: THREE.BufferGeometry[] = [];
     for (const park of mapData.parks) {
       const geo = buildPolygonFlatGeometry(park.polygon, 0.018);
@@ -646,8 +628,10 @@ export class CityBuilder {
     registry.trackGeometry(merged);
     const parkMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x3b8c47,
-        roughness: 0.92,
+        color: 0x3b8e46,
+        normalMap: textures.urbanGroundNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.9,
         metalness: 0.0,
       })
     );
@@ -733,12 +717,17 @@ export class CityBuilder {
       }
       registry.trackGeometry(merged);
 
+      // Asphalte PBR complet : normalMap grain bitume + roughnessMap traces pneus (reflets rasants sunset/nuit!)
       const mat = registry.trackMaterial(
         new THREE.MeshStandardMaterial({
           map: cfg.texture,
+          normalMap: textures.asphaltNormal,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: textures.asphaltRoughness,
+          roughness: 0.92,
+          metalness: 0.08,
+          envMapIntensity: 1.15,
           color: cfg.color,
-          roughness: 0.88,
-          metalness: 0.04,
           polygonOffset: true,
           polygonOffsetFactor: cfg.polygonOffsetFactor,
           polygonOffsetUnits: -1,
@@ -777,26 +766,33 @@ export class CityBuilder {
       }
     }
 
+    // Façades PBR : crépi normalMap + fenêtres brillantes roughnessMap + AO bakée en vertex colors + fenêtres nuit
     const sharedWallMat = lighting.registerEmissiveMaterial(
       registry.trackMaterial(
         new THREE.MeshStandardMaterial({
           map: textures.facadeDiffuse,
+          normalMap: textures.facadeNormal,
+          normalScale: new THREE.Vector2(0.95, 0.95),
+          roughnessMap: textures.facadeRoughness,
           emissiveMap: textures.facadeEmissive,
           emissive: new THREE.Color(0xffdfa0),
           emissiveIntensity: 0.04,
           vertexColors: true,
-          roughness: 0.85,
-          metalness: 0.05,
+          roughness: 1.0,
+          metalness: 0.14,
+          envMapIntensity: 1.0,
         })
       ),
-      1.0
+      1.05
     );
 
     const sharedRoofMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
+        normalMap: textures.urbanGroundNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
         vertexColors: true,
-        roughness: 0.92,
-        metalness: 0.02,
+        roughness: 0.88,
+        metalness: 0.04,
       })
     );
 
@@ -844,31 +840,28 @@ export class CityBuilder {
     lighting: LightingController,
     registry: DisposableRegistry
   ): void {
-    // 1. Cocotiers bord de mer + alignements d'arbres/palmiers le long des avenues principales (toujours 2 InstancedMesh = 0 draw call en plus !)
+    // 1. Arbres tropicaux & cocotiers multi-couronnes feuillues (alphaTest) — 2 InstancedMesh
     const palmCoords: Array<{ x: number; z: number; scale: number; rotY: number }> = [];
     for (let x = mapData.bounds.minX + 60; x <= mapData.bounds.maxX - 40; x += 28) {
       const cz = sampleCoastlineZ(x, mapData.coastline);
       const jitterX = Math.sin(x * 0.13) * 6;
       const jitterZ = Math.cos(x * 0.09) * 16;
-      // Rangée bord de plage
       palmCoords.push({
         x: x + jitterX,
         z: cz - 52 + jitterZ,
-        scale: 0.88 + ((Math.abs(Math.floor(x)) % 5) * 0.07),
+        scale: 0.9 + ((Math.abs(Math.floor(x)) % 5) * 0.08),
         rotY: (x * 0.37) % (Math.PI * 2),
       });
-      // Deuxième rangée près du boulevard côtier
       if (Math.floor(x) % 2 === 0) {
         palmCoords.push({
           x: x - jitterX * 0.8,
           z: cz - 142 - jitterZ * 0.6,
-          scale: 0.92 + ((Math.abs(Math.floor(x)) % 4) * 0.07),
+          scale: 0.94 + ((Math.abs(Math.floor(x)) % 4) * 0.07),
           rotY: (x * 0.53) % (Math.PI * 2),
         });
       }
     }
 
-    // Alignements de cocotiers / palmiers urbains le long des grandes avenues (primary & secondary)
     const isNearProtectedLandmark = (px: number, pz: number): boolean => {
       for (const lm of mapData.landmarks) {
         if (Math.hypot(px - lm.position[0], pz - lm.position[1]) < lm.exclusionRadius * 0.65) {
@@ -887,7 +880,7 @@ export class CityBuilder {
     };
 
     let avenueTreeCount = 0;
-    const maxAvenueTrees = 160;
+    const maxAvenueTrees = 165;
     for (const road of mapData.roads) {
       if (road.kind !== 'primary' && road.kind !== 'secondary') {
         continue;
@@ -923,7 +916,7 @@ export class CityBuilder {
             palmCoords.push({
               x: tx,
               z: tz,
-              scale: 0.78 + (avenueTreeCount % 4) * 0.08,
+              scale: 0.8 + (avenueTreeCount % 4) * 0.08,
               rotY: (avenueTreeCount * 1.13) % (Math.PI * 2),
             });
             avenueTreeCount += 1;
@@ -933,38 +926,61 @@ export class CityBuilder {
     }
 
     if (palmCoords.length > 0) {
-      const trunkGeo = registry.trackGeometry(new THREE.CylinderGeometry(0.18, 0.34, 7.2, 6));
-      trunkGeo.translate(0, 3.6, 0);
+      const trunkGeo = registry.trackGeometry(new THREE.CylinderGeometry(0.18, 0.34, 6.8, 7));
+      trunkGeo.translate(0, 3.4, 0);
       const trunkMat = registry.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: 0x7c5434, roughness: 0.92 })
+        new THREE.MeshStandardMaterial({
+          color: 0x6f4a2e,
+          normalMap: textures.urbanGroundNormal,
+          normalScale: new THREE.Vector2(0.8, 0.8),
+          roughness: 0.94,
+        })
       );
       const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, palmCoords.length);
       trunkInst.castShadow = true;
 
-      // Couronne de palmes fusionnée (5 frondes inclinées -> 1 seul InstancedMesh!)
-      const frondParts: THREE.BufferGeometry[] = [];
-      for (let f = 0; f < 6; f += 1) {
-        const angle = (f / 6) * Math.PI * 2;
-        const frond = new THREE.ConeGeometry(0.85, 3.8, 4);
-        frond.scale(1, 1, 0.25);
-        frond.rotateX(Math.PI * 0.42);
-        frond.translate(0, 0, 1.8);
-        frond.rotateY(angle);
-        frondParts.push(frond);
+      // Multi-couronne feuillue réaliste : 5 plans croisés inclinés portant la grappe alphaTest tropicale !
+      const crownParts: THREE.BufferGeometry[] = [];
+      const layerSpecs: ReadonlyArray<{ w: number; h: number; y: number; tilt: number; yaw: number }> = [
+        { w: 5.8, h: 5.8, y: 0.4, tilt: Math.PI / 2, yaw: 0 },
+        { w: 5.2, h: 5.2, y: 0.95, tilt: Math.PI / 2 + 0.28, yaw: 0.6 },
+        { w: 5.2, h: 5.2, y: 0.95, tilt: Math.PI / 2 - 0.28, yaw: 2.1 },
+        { w: 4.8, h: 4.8, y: 0.65, tilt: 0.52, yaw: 0.9 },
+        { w: 4.8, h: 4.8, y: 0.65, tilt: -0.52, yaw: 2.45 },
+      ];
+      for (const ls of layerSpecs) {
+        const plane = new THREE.PlaneGeometry(ls.w, ls.h).toNonIndexed();
+        plane.rotateX(ls.tilt);
+        plane.rotateY(ls.yaw);
+        plane.translate(0, ls.y, 0);
+        crownParts.push(plane);
       }
-      const crownGeo = mergeGeometries(frondParts, false);
-      for (const fg of frondParts) {
-        fg.dispose();
+
+      const crownGeo = mergeGeometries(crownParts, false);
+      for (const cg of crownParts) {
+        cg.dispose();
       }
       if (crownGeo) {
         registry.trackGeometry(crownGeo);
         const crownMat = registry.trackMaterial(
-          new THREE.MeshStandardMaterial({ color: 0x267339, roughness: 0.82 })
+          new THREE.MeshStandardMaterial({
+            map: textures.foliageColorMap,
+            alphaMap: textures.foliageAlphaMap,
+            alphaTest: 0.45,
+            side: THREE.DoubleSide,
+            roughness: 0.78,
+            metalness: 0.0,
+            emissive: new THREE.Color(0x164a22),
+            emissiveIntensity: 0.16,
+          })
         );
         const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, palmCoords.length);
         crownInst.castShadow = true;
 
         const dummy = new THREE.Object3D();
+        const leafTint = new THREE.Color();
+        const tintPalette = [0xffffff, 0xe8f5e9, 0xdcedc8, 0xf1f8e9];
+
         for (let i = 0; i < palmCoords.length; i += 1) {
           const p = palmCoords[i];
           if (!p) {
@@ -977,22 +993,28 @@ export class CityBuilder {
           trunkInst.setMatrixAt(i, dummy.matrix);
 
           dummy.position.set(
-            p.x + Math.sin(p.rotY) * 0.4 * p.scale,
-            7.1 * p.scale,
-            p.z + Math.cos(p.rotY) * 0.4 * p.scale
+            p.x + Math.sin(p.rotY) * 0.35 * p.scale,
+            6.6 * p.scale,
+            p.z + Math.cos(p.rotY) * 0.35 * p.scale
           );
           dummy.rotation.set(0, p.rotY, 0);
           dummy.scale.setScalar(p.scale);
           dummy.updateMatrix();
           crownInst.setMatrixAt(i, dummy.matrix);
+
+          leafTint.setHex(tintPalette[i % tintPalette.length] ?? 0xffffff);
+          crownInst.setColorAt(i, leafTint);
         }
         trunkInst.instanceMatrix.needsUpdate = true;
         crownInst.instanceMatrix.needsUpdate = true;
+        if (crownInst.instanceColor) {
+          crownInst.instanceColor.needsUpdate = true;
+        }
         this.group.add(trunkInst, crownInst);
       }
     }
 
-    // 2. Lampadaires le long des routes principales et secondaires (3 InstancedMesh)
+    // 2. Lampadaires le long des routes principales et secondaires + cônes volumétriques Fresnel nuit !
     const lampPositions: Array<{ x: number; z: number; yaw: number }> = [];
     const maxLamps = 150;
     for (const road of mapData.roads) {
@@ -1036,7 +1058,7 @@ export class CityBuilder {
       const poleGeo = registry.trackGeometry(new THREE.CylinderGeometry(0.11, 0.16, 7.6, 5));
       poleGeo.translate(0, 3.8, 0);
       const poleMat = registry.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.5 })
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.52, metalness: 0.6 })
       );
       const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, lampPositions.length);
 
@@ -1047,38 +1069,19 @@ export class CityBuilder {
             color: 0xfef08a,
             emissive: new THREE.Color(0xfbbf24),
             emissiveIntensity: 0.1,
-            roughness: 0.4,
+            roughness: 0.35,
           })
         ),
-        1.5
+        1.6
       );
       const bulbInst = new THREE.InstancedMesh(bulbGeo, this.streetBulbMat, lampPositions.length);
 
-      // Halos lumineux nocturnes en croix (1 seul InstancedMesh pour tous les lampadaires !)
-      const haloA = new THREE.PlaneGeometry(6.8, 6.8);
-      const haloB = new THREE.PlaneGeometry(6.8, 6.8);
-      haloB.rotateY(Math.PI / 2);
-      const haloGeo = mergeGeometries([haloA, haloB], false);
-      haloA.dispose();
-      haloB.dispose();
-
-      let haloInst: THREE.InstancedMesh | null = null;
-      if (haloGeo) {
-        registry.trackGeometry(haloGeo);
-        this.streetHaloMat = registry.trackMaterial(
-          new THREE.MeshBasicMaterial({
-            map: textures.glowHalo,
-            color: 0xffd27d,
-            transparent: true,
-            opacity: 0.62,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          })
-        );
-        haloInst = new THREE.InstancedMesh(haloGeo, this.streetHaloMat, lampPositions.length);
-        lighting.registerNightObject(haloInst);
-      }
+      // Cônes de lumière volumétrique Fresnel doux sous chaque lampadaire (1 seul InstancedMesh !)
+      const coneGeo = registry.trackGeometry(new THREE.CylinderGeometry(0.35, 4.2, 7.4, 10, 1, true));
+      coneGeo.translate(0, -3.7, 0);
+      this.streetConeMat = registry.trackMaterial(createVolumetricConeMaterial(0xffcf70, 0.28));
+      const coneInst = new THREE.InstancedMesh(coneGeo, this.streetConeMat, lampPositions.length);
+      lighting.registerNightObject(coneInst);
 
       const dummy = new THREE.Object3D();
       for (let i = 0; i < lampPositions.length; i += 1) {
@@ -1096,19 +1099,15 @@ export class CityBuilder {
         dummy.updateMatrix();
         bulbInst.setMatrixAt(i, dummy.matrix);
 
-        if (haloInst) {
-          dummy.position.set(lp.x, 7.2, lp.z);
-          dummy.updateMatrix();
-          haloInst.setMatrixAt(i, dummy.matrix);
-        }
+        dummy.position.set(lp.x, 7.5, lp.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        coneInst.setMatrixAt(i, dummy.matrix);
       }
       poleInst.instanceMatrix.needsUpdate = true;
       bulbInst.instanceMatrix.needsUpdate = true;
-      this.group.add(poleInst, bulbInst);
-      if (haloInst) {
-        haloInst.instanceMatrix.needsUpdate = true;
-        this.group.add(haloInst);
-      }
+      coneInst.instanceMatrix.needsUpdate = true;
+      this.group.add(poleInst, bulbInst, coneInst);
     }
 
     // 3. Stands de vulcanisateurs (piles de pneus iconiques de Lomé) en 1 InstancedMesh
@@ -1133,7 +1132,7 @@ export class CityBuilder {
     if (tirePositions.length > 0) {
       const tireGeo = registry.trackGeometry(new THREE.TorusGeometry(0.42, 0.16, 6, 12));
       const tireMat = registry.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: 0x1c1e24, roughness: 0.94, metalness: 0.05 })
+        new THREE.MeshStandardMaterial({ color: 0x1c1e24, roughness: 0.92, metalness: 0.06 })
       );
       const tireInst = new THREE.InstancedMesh(tireGeo, tireMat, tirePositions.length);
       const dummy = new THREE.Object3D();
@@ -1153,87 +1152,19 @@ export class CityBuilder {
     }
   }
 
-  private createUrbanGroundTexture(registry: DisposableRegistry): THREE.CanvasTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      // Base terre ocre / latérite claire loméenne
-      ctx.fillStyle = '#D8C7AB';
-      ctx.fillRect(0, 0, size, size);
+  public update(
+    _dt: number,
+    elapsedSec: number,
+    lighting: LightingPreset,
+    sunDir: THREE.Vector3
+  ): void {
+    this.oceanHandle?.update(elapsedSec, lighting, sunDir);
 
-      // Dalles / pavés urbains subtils (4×4 blocs)
-      const tile = 64;
-      for (let y = 0; y < size; y += tile) {
-        for (let x = 0; x < size; x += tile) {
-          const shade = ((x / tile + y / tile) % 2 === 0) ? 'rgba(255,248,234,0.14)' : 'rgba(155,112,72,0.09)';
-          ctx.fillStyle = shade;
-          ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
-          ctx.strokeStyle = 'rgba(120, 92, 64, 0.14)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 0.75, y + 0.75, tile - 1.5, tile - 1.5);
-        }
+    if (this.streetConeMat) {
+      const uOpacity = this.streetConeMat.uniforms.uOpacity;
+      if (uOpacity) {
+        uOpacity.value = lighting === 'night' ? 0.32 : 0.14;
       }
-
-      // Grain minéral latérite chaud et discret
-      for (let i = 0; i < 1400; i += 1) {
-        const gx = (i * 83) % size;
-        const gy = (i * 157) % size;
-        ctx.fillStyle =
-          i % 3 === 0
-            ? 'rgba(182, 114, 62, 0.11)'
-            : i % 3 === 1
-              ? 'rgba(255, 250, 240, 0.12)'
-              : 'rgba(110, 88, 65, 0.08)';
-        ctx.fillRect(gx, gy, 2, 2);
-      }
-    }
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(165, 165);
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
-    return registry.trackTexture(tex);
-  }
-
-  public update(_dt: number, elapsedSec: number, lighting: LightingPreset): void {
-    // Ondulation légère de l'Océan Atlantique et va-et-vient de l'écume côtière
-    if (this.oceanMesh && this.oceanBaseZ) {
-      const posAttr = this.oceanMesh.geometry.getAttribute('position');
-      if (posAttr instanceof THREE.BufferAttribute) {
-        const count = posAttr.count;
-        for (let i = 0; i < count; i += 1) {
-          const x = posAttr.getX(i);
-          const bz = this.oceanBaseZ[i] ?? 0;
-          const wave = Math.sin(x * 0.015 + elapsedSec * 1.4) * 0.24 +
-            Math.cos(bz * 0.02 - elapsedSec * 1.1) * 0.18;
-          posAttr.setY(i, -0.1 + wave);
-        }
-        posAttr.needsUpdate = true;
-      }
-    }
-
-    if (this.foamMesh) {
-      this.foamMesh.position.z = Math.sin(elapsedSec * 1.35) * 3.8;
-    }
-
-    if (this.oceanMat) {
-      if (lighting === 'night') {
-        this.oceanMat.color.setHex(0x073452);
-      } else if (lighting === 'sunset') {
-        this.oceanMat.color.setHex(0x1b5c7a);
-      } else {
-        this.oceanMat.color.setHex(0x0b7fa8);
-      }
-    }
-
-    if (this.streetHaloMat) {
-      this.streetHaloMat.opacity = lighting === 'night' ? 0.68 : 0.36;
     }
   }
 }

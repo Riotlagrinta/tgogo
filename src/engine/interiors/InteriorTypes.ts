@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import type { InteriorId, OutfitId, PlayerSave, Vec2Tuple } from '../../shared/types';
+import type {
+  InteriorId,
+  OutfitId,
+  PlayerSave,
+  QualityPreset,
+  Vec2Tuple,
+} from '../../shared/types';
 import type { DisposableRegistry } from '../DisposableRegistry';
 import type { ProceduralTextures } from '../world/ProceduralTextures';
 
@@ -51,6 +57,8 @@ export interface InteriorBuildContext {
   readonly textures: ProceduralTextures;
   readonly save: PlayerSave;
   readonly outfitId: OutfitId;
+  readonly quality: QualityPreset;
+  readonly effectiveQuality: Exclude<QualityPreset, 'auto'>;
 }
 
 export interface AnimatedBeaconHandle {
