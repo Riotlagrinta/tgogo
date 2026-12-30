@@ -22,15 +22,15 @@ interface TurntableDisplay {
 
 /**
  * Intérieur 2 : Garage 228 Moto Lab — Atelier Mécanique & Showroom avec les 5 véhicules TGOGO
- * exposés sur 5 podiums 3D rotatifs sous projecteurs ! (24 m × 22 m)
+ * exposés sur 5 podiums 3D rotatifs bien espacés sous projecteurs ! (29 m × 22 m)
  */
 export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
   const registry = new DisposableRegistry();
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x111827);
-  scene.fog = new THREE.Fog(0x111827, 24, 52);
+  scene.fog = new THREE.Fog(0x111827, 26, 56);
 
-  const halfW = 12;
+  const halfW = 14.5;
   const halfD = 11;
   const ceilingH = 6.8;
 
@@ -118,13 +118,13 @@ export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
   banner.position.set(0, 5.4, -halfD + 0.35);
   scene.add(banner);
 
-  // 5 podiums 3D rotatifs présentant les 5 véhicules TGOGO en arc de cercle !
+  // 5 podiums 3D rotatifs largement espacés (~5.2 m) pour que chaque véhicule respire sans chevauchement
   const podiumCoords: ReadonlyArray<[number, number, number]> = [
-    [-8.2, -5.8, 2.05], // zem125
-    [-4.1, -7.2, 2.05], // dr160
-    [0, -7.6, 2.1],     // trail150
-    [4.4, -6.9, 2.75],  // taxi
-    [8.5, -4.6, 2.9],   // prado
+    [-10.6, -5.2, 1.85], // zem125
+    [-5.5, -7.0, 1.85],  // dr160
+    [-0.3, -7.5, 1.9],   // trail150
+    [5.1, -6.7, 2.5],    // taxi
+    [10.7, -4.4, 2.7],   // prado
   ];
 
   const podiumBaseMat = registry.trackMaterial(
@@ -201,14 +201,14 @@ export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
     });
   }
 
-  // Établi mécanique & piles de pneus côté gauche
+  // Établi mécanique & piles de pneus le long des murs latéraux élargis
   const bench = new THREE.Mesh(
     registry.trackGeometry(new THREE.BoxGeometry(1.4, 1.05, 5.2)),
     redTrimMat
   );
-  bench.position.set(-10.8, 0.525, 2.5);
+  bench.position.set(-13.3, 0.525, 2.8);
   scene.add(bench);
-  obstacles.push({ minX: -11.8, maxX: -9.8, minZ: -0.3, maxZ: 5.3 });
+  obstacles.push({ minX: -14.2, maxX: -12.3, minZ: 0.0, maxZ: 5.6 });
 
   const tireMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.92 })
@@ -217,7 +217,7 @@ export function buildGarageInterior(ctx: InteriorBuildContext): BuiltInterior {
   for (let t = 0; t < 4; t += 1) {
     const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.rotation.x = Math.PI / 2;
-    tire.position.set(10.5, 0.2 + t * 0.33, 3.8);
+    tire.position.set(13.0, 0.2 + t * 0.33, 4.0);
     scene.add(tire);
   }
 

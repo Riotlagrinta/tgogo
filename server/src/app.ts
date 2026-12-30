@@ -14,16 +14,16 @@ export interface CreateAppOptions {
   staticDir?: string;
 }
 
-function buildCorsOrigin(corsOrigin: string): boolean | string | string[] {
+function buildCorsOrigin(corsOrigin: string): string | string[] {
   const trimmed = corsOrigin.trim();
   if (!trimmed || trimmed === '*') {
-    return true;
+    return '*';
   }
   const list = trimmed
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
-  return list.length === 1 ? (list[0] ?? true) : list;
+  return list.length === 1 ? (list[0] ?? '*') : list;
 }
 
 interface HttpError extends Error {

@@ -674,11 +674,10 @@ export class LandmarksBuilder {
     const accent = new THREE.Color(lm.accentColor);
 
     const portalGroup = new THREE.Group();
-    portalGroup.position.set(ex, 0.14, ez);
+    portalGroup.position.set(ex, 0, ez);
 
-    // Anneau lumineux au sol
-    const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(3.2, 0.24, 10, 32));
-    ringGeo.rotateX(Math.PI / 2);
+    // Anneau lumineux posé bien à plat sur le sol (rotation.x = PI/2, y = 0.08)
+    const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(3.2, 0.22, 10, 32));
     const ringMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({
         color: accent,
@@ -687,29 +686,33 @@ export class LandmarksBuilder {
       })
     );
     const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.08;
     portalGroup.add(ring);
 
-    // Disque intérieur subtil
+    // Disque intérieur subtil au ras du sol
     const discGeo = registry.trackGeometry(new THREE.CircleGeometry(2.9, 24));
     discGeo.rotateX(-Math.PI / 2);
     const discMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({
         color: accent,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.18,
         depthWrite: false,
       })
     );
-    portalGroup.add(new THREE.Mesh(discGeo, discMat));
+    const disc = new THREE.Mesh(discGeo, discMat);
+    disc.position.y = 0.05;
+    portalGroup.add(disc);
 
-    // Faisceau lumineux vertical discret
-    const beamGeo = registry.trackGeometry(new THREE.CylinderGeometry(2.6, 3.0, 14, 18, 1, true));
-    beamGeo.translate(0, 7, 0);
+    // Faisceau lumineux vertical très doux (opacité ~0.14 pour ne jamais gêner la vue)
+    const beamGeo = registry.trackGeometry(new THREE.CylinderGeometry(2.6, 3.0, 12, 18, 1, true));
+    beamGeo.translate(0, 6, 0);
     const beamMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({
         color: accent,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.14,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -760,22 +763,22 @@ export class LandmarksBuilder {
       this.flameMesh.scale.set(pulse, 1.15 + Math.cos(elapsedSec * 3.5) * 0.12, pulse);
     }
 
-    // Animation des 4 portails d'entrée
-    const beamBoost = lighting === 'night' ? 0.28 : 0.16;
+    // Animation des 4 portails d'entrée (anneau plat + pulsation douce + faisceau discret)
+    const beamBoost = lighting === 'night' ? 0.16 : 0.12;
     for (let i = 0; i < this.portals.length; i += 1) {
       const p = this.portals[i];
       if (!p) {
         continue;
       }
-      p.ring.rotation.z = elapsedSec * 0.8 + i;
-      const scalePulse = 1 + Math.sin(elapsedSec * 3 + i) * 0.05;
+      p.ring.rotation.z = elapsedSec * 0.7 + i;
+      const scalePulse = 1 + Math.sin(elapsedSec * 2.8 + i) * 0.045;
       p.ring.scale.setScalar(scalePulse);
       p.signGroup.position.y = p.baseY + Math.sin(elapsedSec * 2.2 + i) * 0.35;
       p.signGroup.rotation.y = elapsedSec * 0.55 + i * 0.7;
 
       const mat = p.beam.material;
       if (mat instanceof THREE.MeshBasicMaterial) {
-        mat.opacity = beamBoost + Math.sin(elapsedSec * 3.2 + i) * 0.04;
+        mat.opacity = beamBoost + Math.sin(elapsedSec * 3.0 + i) * 0.02;
       }
     }
   }

@@ -282,4 +282,68 @@ describe('TGOGO Backend API (intégration SQLite :memory: + HTTP réel)', () => 
     expect(body.code).toBe('ANTI_CHEAT_REJECTED');
     expect(body.reasons.length).toBeGreaterThan(0);
   });
+
+  it('7. Anti-triche rejette les scores > 500 000 FCFA ou > 600 FCFA/s (non-régression contournement)', async () => {
+    // 7a. Score absurde de 2,5 M FCFA en 600 s (4 166 FCFA/s) avec 152 livraisons
+    const highCapRes = await fetch(`${baseUrl}/api/leaderboard`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Player-Id': player1.playerId,
+        'X-Player-Token': player1.playerToken,
+      },
+      body: JSON.stringify({
+        mode: 'rush',
+        scoreFcfa: 2_500_000,
+        deliveries: 152,
+        bestCombo: 157,
+        vehicleId: 'prado',
+        durationSec: 600,
+      }),
+    });
+    expect(highCapRes.status).toBe(422);
+    const highCapBody = (await highCapRes.json()) as { code: string; reasons: string[] };
+    expect(highCapBody.code).toBe('ANTI_CHEAT_REJECTED');
+
+    // 7b. Débit irréaliste sur session courte (90 000 FCFA en 10 s = 9 000 FCFA/s)
+    const fastRateRes = await fetch(`${baseUrl}/api/leaderboard`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Player-Id': player1.playerId,
+        'X-Player-Token': player1.playerToken,
+      },
+      body: JSON.stringify({
+        mode: 'rush',
+        scoreFcfa: 90_000,
+        deliveries: 5,
+        bestCombo: 10,
+        vehicleId: 'prado',
+        durationSec: 10,
+      }),
+    });
+    expect(fastRateRes.status).toBe(422);
+  });
+
+  it('8. Sécurité CORS (pas de réflexion arbitraire d’Origin) et rejet des payloads SQLi/XSS', async () => {
+    const corsRes = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(corsRes.status).toBe(200);
+    expect(corsRes.headers.get('access-control-allow-origin')).toBe('*');
+
+    // Tentative SQLi dans le filtre véhicule -> 400 Zod
+    const sqliQuery = await fetch(
+      `${baseUrl}/api/leaderboard?mode=rush&vehicle=${encodeURIComponent("zem125' OR '1'='1")}`
+    );
+    expect(sqliQuery.status).toBe(400);
+
+    // Tentative XSS dans le pseudo d'inscription -> 400 Zod
+    const xssReg = await fetch(`${baseUrl}/api/players/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: '<script>alert(1)</script>' }),
+    });
+    expect(xssReg.status).toBe(400);
+  });
 });

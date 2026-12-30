@@ -459,13 +459,15 @@ export class CityBuilder {
     const width = b.maxX - b.minX + 1400;
     const depth = b.maxZ - b.minZ + 1400;
 
-    // 1. Sol urbain de base (latérite / terre claire loméenne)
+    // 1. Sol urbain de base avec texture procédurale subtile latérite / dalles chaudes de Lomé
+    const urbanGroundTex = this.createUrbanGroundTexture(registry);
     const groundGeo = registry.trackGeometry(new THREE.PlaneGeometry(width, depth));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xd9ccb4,
-        roughness: 0.96,
+        map: urbanGroundTex,
+        color: 0xe6d9c2,
+        roughness: 0.95,
         metalness: 0.0,
       })
     );
@@ -842,27 +844,91 @@ export class CityBuilder {
     lighting: LightingController,
     registry: DisposableRegistry
   ): void {
-    // 1. Cocotiers le long de la plage & Boulevard du Mono (2 InstancedMesh : troncs + palmes)
+    // 1. Cocotiers bord de mer + alignements d'arbres/palmiers le long des avenues principales (toujours 2 InstancedMesh = 0 draw call en plus !)
     const palmCoords: Array<{ x: number; z: number; scale: number; rotY: number }> = [];
-    for (let x = mapData.bounds.minX + 60; x <= mapData.bounds.maxX - 40; x += 34) {
+    for (let x = mapData.bounds.minX + 60; x <= mapData.bounds.maxX - 40; x += 28) {
       const cz = sampleCoastlineZ(x, mapData.coastline);
-      const jitterX = Math.sin(x * 0.13) * 7;
-      const jitterZ = Math.cos(x * 0.09) * 18;
+      const jitterX = Math.sin(x * 0.13) * 6;
+      const jitterZ = Math.cos(x * 0.09) * 16;
       // Rangée bord de plage
       palmCoords.push({
         x: x + jitterX,
-        z: cz - 55 + jitterZ,
-        scale: 0.85 + ((Math.abs(Math.floor(x)) % 5) * 0.08),
+        z: cz - 52 + jitterZ,
+        scale: 0.88 + ((Math.abs(Math.floor(x)) % 5) * 0.07),
         rotY: (x * 0.37) % (Math.PI * 2),
       });
       // Deuxième rangée près du boulevard côtier
       if (Math.floor(x) % 2 === 0) {
         palmCoords.push({
           x: x - jitterX * 0.8,
-          z: cz - 145 - jitterZ * 0.6,
-          scale: 0.9 + ((Math.abs(Math.floor(x)) % 4) * 0.07),
+          z: cz - 142 - jitterZ * 0.6,
+          scale: 0.92 + ((Math.abs(Math.floor(x)) % 4) * 0.07),
           rotY: (x * 0.53) % (Math.PI * 2),
         });
+      }
+    }
+
+    // Alignements de cocotiers / palmiers urbains le long des grandes avenues (primary & secondary)
+    const isNearProtectedLandmark = (px: number, pz: number): boolean => {
+      for (const lm of mapData.landmarks) {
+        if (Math.hypot(px - lm.position[0], pz - lm.position[1]) < lm.exclusionRadius * 0.65) {
+          return true;
+        }
+        if (Math.hypot(px - lm.entrancePosition[0], pz - lm.entrancePosition[1]) < 16) {
+          return true;
+        }
+      }
+      for (const mon of mapData.monuments) {
+        if (Math.hypot(px - mon.position[0], pz - mon.position[1]) < mon.exclusionRadius * 0.65) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let avenueTreeCount = 0;
+    const maxAvenueTrees = 160;
+    for (const road of mapData.roads) {
+      if (road.kind !== 'primary' && road.kind !== 'secondary') {
+        continue;
+      }
+      if (avenueTreeCount >= maxAvenueTrees) {
+        break;
+      }
+      const sidewalkOffset = road.width * 0.5 + 3.4;
+      let distAcc = 22;
+      for (let i = 0; i < road.points.length - 1 && avenueTreeCount < maxAvenueTrees; i += 1) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        if (!a || !b) {
+          continue;
+        }
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 10) {
+          continue;
+        }
+        distAcc += segLen;
+        if (distAcc >= 48) {
+          distAcc = 0;
+          const mx = (a[0] + b[0]) * 0.5;
+          const mz = (a[1] + b[1]) * 0.5;
+          const nx = -dz / segLen;
+          const nz = dx / segLen;
+          const side = avenueTreeCount % 2 === 0 ? 1 : -1;
+          const tx = mx + nx * sidewalkOffset * side;
+          const tz = mz + nz * sidewalkOffset * side;
+          if (!isNearProtectedLandmark(tx, tz)) {
+            palmCoords.push({
+              x: tx,
+              z: tz,
+              scale: 0.78 + (avenueTreeCount % 4) * 0.08,
+              rotY: (avenueTreeCount * 1.13) % (Math.PI * 2),
+            });
+            avenueTreeCount += 1;
+          }
+        }
       }
     }
 
@@ -1085,6 +1151,54 @@ export class CityBuilder {
       tireInst.instanceMatrix.needsUpdate = true;
       this.group.add(tireInst);
     }
+  }
+
+  private createUrbanGroundTexture(registry: DisposableRegistry): THREE.CanvasTexture {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      // Base terre ocre / latérite claire loméenne
+      ctx.fillStyle = '#D8C7AB';
+      ctx.fillRect(0, 0, size, size);
+
+      // Dalles / pavés urbains subtils (4×4 blocs)
+      const tile = 64;
+      for (let y = 0; y < size; y += tile) {
+        for (let x = 0; x < size; x += tile) {
+          const shade = ((x / tile + y / tile) % 2 === 0) ? 'rgba(255,248,234,0.14)' : 'rgba(155,112,72,0.09)';
+          ctx.fillStyle = shade;
+          ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
+          ctx.strokeStyle = 'rgba(120, 92, 64, 0.14)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 0.75, y + 0.75, tile - 1.5, tile - 1.5);
+        }
+      }
+
+      // Grain minéral latérite chaud et discret
+      for (let i = 0; i < 1400; i += 1) {
+        const gx = (i * 83) % size;
+        const gy = (i * 157) % size;
+        ctx.fillStyle =
+          i % 3 === 0
+            ? 'rgba(182, 114, 62, 0.11)'
+            : i % 3 === 1
+              ? 'rgba(255, 250, 240, 0.12)'
+              : 'rgba(110, 88, 65, 0.08)';
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(165, 165);
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return registry.trackTexture(tex);
   }
 
   public update(_dt: number, elapsedSec: number, lighting: LightingPreset): void {

@@ -318,7 +318,7 @@ export function GameHud({
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 top-24 z-30 flex flex-col items-center gap-1.5 px-3 sm:top-28"
+          className="pointer-events-none fixed inset-x-0 top-28 z-30 flex flex-col items-center gap-1.5 px-3 sm:top-24"
         >
           {toasts.slice(-3).map((t) => (
             <div
@@ -340,32 +340,25 @@ export function GameHud({
           touchEnabled ? 'mb-36 sm:mb-40' : ''
         }`}
       >
-        {/* Info mobile compacte quartier */}
-        <div className="tg-panel flex max-w-[165px] flex-col rounded-xl px-2.5 py-1.5 sm:hidden">
-          <span className="truncate text-[11px] font-bold text-yellow-300">
-            {hud.currentDistrict}
-          </span>
-          <span className="truncate text-[10px] text-slate-300">{hud.currentStreet}</span>
-        </div>
         <div className="hidden sm:block" />
 
-        {/* BAS CENTRE : Prompt interactif cliquable */}
-        <div className="pointer-events-auto flex justify-center">
+        {/* BAS CENTRE / GAUCHE SUR MOBILE : Prompt interactif cliquable */}
+        <div className="pointer-events-auto flex min-w-0 flex-1 justify-start sm:flex-initial sm:justify-center">
           {(prompt || fallbackDismountPrompt) && (
             <button
               type="button"
               onClick={onInteract}
-              className="tg-panel-strong flex min-h-[46px] items-center gap-2.5 rounded-2xl border-yellow-400/70 px-4 py-2 text-left transition hover:scale-[1.02] active:scale-95"
+              className="tg-panel-strong flex min-h-[44px] max-w-full items-center gap-2 rounded-2xl border-yellow-400/70 px-2.5 py-1.5 text-left text-xs transition hover:scale-[1.02] active:scale-95 sm:min-h-[46px] sm:gap-2.5 sm:px-4 sm:py-2"
             >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-yellow-400 font-numeric text-xs font-extrabold text-slate-950">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-yellow-400 font-numeric text-[11px] font-extrabold text-slate-950 sm:h-7 sm:w-7 sm:text-xs">
                 {prompt?.keyHint ?? fallbackDismountPrompt?.keyHint ?? 'E'}
               </span>
-              <div className="leading-tight">
-                <div className="text-xs font-extrabold text-white sm:text-sm">
+              <div className="min-w-0 leading-tight">
+                <div className="truncate text-xs font-extrabold text-white sm:text-sm">
                   {prompt?.label ?? fallbackDismountPrompt?.label}
                 </div>
                 {(prompt?.sublabel || fallbackDismountPrompt?.sublabel) && (
-                  <div className="text-[11px] text-yellow-200/85">
+                  <div className="truncate text-[10px] text-yellow-200/85 sm:text-[11px]">
                     {prompt?.sublabel ?? fallbackDismountPrompt?.sublabel}
                   </div>
                 )}
@@ -376,7 +369,7 @@ export function GameHud({
 
         {/* BAS DROITE : Tachymètre km/h + Nitro + DRIFT/TURBO + Klaxon */}
         {!isInterior && !isOnFoot ? (
-          <div className="pointer-events-auto flex items-end gap-2">
+          <div className="pointer-events-auto flex shrink-0 items-end gap-2">
             {!touchEnabled && (
               <button
                 type="button"
@@ -389,12 +382,12 @@ export function GameHud({
               </button>
             )}
 
-            <div className="tg-panel-strong min-w-[120px] rounded-2xl px-3.5 py-2.5 sm:min-w-[146px]">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-numeric text-2xl font-extrabold leading-none text-white sm:text-3xl">
+            <div className="tg-panel-strong min-w-[104px] rounded-2xl px-2.5 py-2 sm:min-w-[146px] sm:px-3.5 sm:py-2.5">
+              <div className="flex items-baseline justify-between gap-1.5 sm:gap-2">
+                <span className="font-numeric text-xl font-extrabold leading-none text-white sm:text-3xl">
                   {hud.speedKmh}
                 </span>
-                <span className="font-numeric text-[11px] font-bold uppercase text-slate-400">
+                <span className="font-numeric text-[10px] font-bold uppercase text-slate-400 sm:text-[11px]">
                   km/h
                 </span>
               </div>

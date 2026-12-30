@@ -247,9 +247,14 @@ export class SpatialGrid {
           const minDist = radius + c.radius;
           const distSq = dx * dx + dz * dz;
           if (distSq < minDist * minDist) {
-            const dist = Math.sqrt(distSq) || 0.001;
-            const nx = dx / dist;
-            const nz = dz / dist;
+            let nx = 1;
+            let nz = 0;
+            let dist = 0;
+            if (distSq > 1e-10) {
+              dist = Math.sqrt(distSq);
+              nx = dx / dist;
+              nz = dz / dist;
+            }
             const push = minDist - dist;
             rx += nx * push;
             rz += nz * push;
@@ -287,6 +292,10 @@ export class SpatialGrid {
           let bestDistSq = Infinity;
           let bestCx = rx;
           let bestCz = rz;
+          let bestAx = rx;
+          let bestAz = rz;
+          let bestBx = rx;
+          let bestBz = rz;
 
           const pts = poly.points;
           for (let i = 0; i < pts.length; i += 1) {
@@ -300,25 +309,48 @@ export class SpatialGrid {
               bestDistSq = cp.distSq;
               bestCx = cp.x;
               bestCz = cp.z;
+              bestAx = a[0];
+              bestAz = a[1];
+              bestBx = b[0];
+              bestBz = b[1];
             }
           }
 
           const inside = pointInPolygonXZ(rx, rz, pts);
-          if (inside) {
-            const dist = Math.sqrt(bestDistSq) || 0.001;
-            const nx = (bestCx - rx) / dist;
-            const nz = (bestCz - rz) / dist;
-            const push = dist + radius + 0.04;
-            rx += nx * push;
-            rz += nz * push;
-            hit = true;
-            accNx += nx;
-            accNz += nz;
-          } else if (bestDistSq < radius * radius) {
-            const dist = Math.sqrt(bestDistSq) || 0.001;
-            const nx = (rx - bestCx) / dist;
-            const nz = (rz - bestCz) / dist;
-            const push = radius - dist + 0.02;
+          if (inside || bestDistSq < radius * radius) {
+            let nx = 1;
+            let nz = 0;
+            let push = radius + 0.04;
+
+            if (bestDistSq > 1e-10) {
+              const dist = Math.sqrt(bestDistSq);
+              if (inside) {
+                nx = (bestCx - rx) / dist;
+                nz = (bestCz - rz) / dist;
+                push = dist + radius + 0.04;
+              } else {
+                nx = (rx - bestCx) / dist;
+                nz = (rz - bestCz) / dist;
+                push = radius - dist + 0.02;
+              }
+            } else {
+              // Cas singulier : centre exactement sur une arête -> normale sortante de l'arête
+              const ex = bestBx - bestAx;
+              const ez = bestBz - bestAz;
+              const eLen = Math.hypot(ex, ez);
+              if (eLen > 1e-6) {
+                const candNx = -ez / eLen;
+                const candNz = ex / eLen;
+                if (!pointInPolygonXZ(rx + candNx * 0.05, rz + candNz * 0.05, pts)) {
+                  nx = candNx;
+                  nz = candNz;
+                } else {
+                  nx = -candNx;
+                  nz = -candNz;
+                }
+              }
+            }
+
             rx += nx * push;
             rz += nz * push;
             hit = true;
@@ -327,6 +359,31 @@ export class SpatialGrid {
           }
         }
       }
+    }
+
+    // Re-verrouillage de sécurité sur les limites de carte et la côte océanique après MTV
+    if (rx < this.bounds.minX + margin) {
+      rx = this.bounds.minX + margin;
+      hit = true;
+      accNx += 1;
+    } else if (rx > this.bounds.maxX - margin) {
+      rx = this.bounds.maxX - margin;
+      hit = true;
+      accNx -= 1;
+    }
+    if (rz < this.bounds.minZ + margin) {
+      rz = this.bounds.minZ + margin;
+      hit = true;
+      accNz += 1;
+    }
+    const postCoastLimitZ = Math.min(
+      this.bounds.maxZ - margin,
+      sampleCoastlineZ(rx, this.coastline) - 10
+    );
+    if (rz > postCoastLimitZ) {
+      rz = postCoastLimitZ;
+      hit = true;
+      accNz -= 1;
     }
 
     const nLen = Math.hypot(accNx, accNz);

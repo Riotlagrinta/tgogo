@@ -73,10 +73,25 @@ export class SoundEngine {
   private radioTimerId: number | null = null;
   private radioStep = 0;
 
+  private hasUserGestureActivation(): boolean {
+    const nav = navigator as Navigator & {
+      userActivation?: { hasBeenActive: boolean; isActive: boolean };
+    };
+    if (!nav.userActivation) {
+      return true;
+    }
+    return nav.userActivation.isActive || nav.userActivation.hasBeenActive;
+  }
+
   /**
-   * Débloque l'AudioContext proprement au premier geste utilisateur (clic ou touche).
+   * Débloque l'AudioContext uniquement après un vrai geste utilisateur (clic/touche),
+   * évitant tout warning Chrome "AudioContext was not allowed to start".
    */
   public unlock(): void {
+    if (!this.hasUserGestureActivation()) {
+      return;
+    }
+
     if (this.unlocked) {
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume().catch(() => {});

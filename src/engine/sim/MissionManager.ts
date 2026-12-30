@@ -125,7 +125,7 @@ export class MissionManager {
       new THREE.MeshBasicMaterial({
         color: 0x06b6d4,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.14,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -134,12 +134,12 @@ export class MissionManager {
     this.beaconGroup.add(new THREE.Mesh(beamGeo, this.beaconBeamMat));
 
     const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(3.2, 0.22, 8, 28));
-    ringGeo.rotateX(Math.PI / 2);
     this.beaconRingMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({ color: 0x06b6d4 })
     );
     this.beaconRing = new THREE.Mesh(ringGeo, this.beaconRingMat);
-    this.beaconRing.position.y = 0.2;
+    this.beaconRing.rotation.x = Math.PI / 2;
+    this.beaconRing.position.y = 0.08;
     this.beaconGroup.add(this.beaconRing);
 
     // 2. Passager animé qui fait signe au point de prise en charge
@@ -151,12 +151,12 @@ export class MissionManager {
     this.beaconGroup.visible = false;
     this.group.add(this.beaconGroup);
 
-    // 3. Flèche 3D directionnelle flottant au-dessus du véhicule joueur
-    const arrowCone = registry.trackGeometry(new THREE.ConeGeometry(0.45, 1.15, 6));
+    // 3. Flèche 3D directionnelle élancée façon Crazy Taxi dans le tiers supérieur
+    const arrowCone = registry.trackGeometry(new THREE.ConeGeometry(0.18, 0.54, 6));
     arrowCone.rotateX(Math.PI / 2);
-    arrowCone.translate(0, 0, 0.55);
-    const arrowShaft = registry.trackGeometry(new THREE.BoxGeometry(0.24, 0.2, 0.72));
-    arrowShaft.translate(0, 0, -0.25);
+    arrowCone.translate(0, 0, 0.26);
+    const arrowShaft = registry.trackGeometry(new THREE.BoxGeometry(0.09, 0.08, 0.34));
+    arrowShaft.translate(0, 0, -0.14);
 
     this.arrowMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
@@ -433,9 +433,9 @@ export class MissionManager {
         this.passengerRig.root.lookAt(playerX, 0, playerZ);
       }
 
-      // Flèche 3D flottant au-dessus du joueur pointant vers l'objectif
+      // Flèche 3D élégante positionnée haut (+3.4 m au-dessus du véhicule) sans gêner la route
       const [tx, tz] = m.stage === 'to_pickup' ? m.pickupPos : m.dropoffPos;
-      this.arrowPivot.position.set(playerX, 3.25 + Math.sin(elapsedSec * 4.5) * 0.16, playerZ);
+      this.arrowPivot.position.set(playerX, 4.15 + Math.sin(elapsedSec * 4.5) * 0.1, playerZ);
       const yawToTarget = Math.atan2(tx - playerX, tz - playerZ);
       this.arrowPivot.rotation.set(0, yawToTarget, 0);
 

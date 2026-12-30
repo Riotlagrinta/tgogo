@@ -7,6 +7,8 @@
 :8228 {
 	encode zstd gzip
 
+	header -Server
+
 	handle /api/* {
 		reverse_proxy tgogo-api:8228
 	}
@@ -16,9 +18,9 @@
 
 		header {
 			X-Content-Type-Options "nosniff"
+			X-Frame-Options "SAMEORIGIN"
 			Referrer-Policy "strict-origin-when-cross-origin"
 			Permissions-Policy "camera=(), microphone=(), geolocation=()"
-			-Server
 		}
 
 		@assets path /assets/*

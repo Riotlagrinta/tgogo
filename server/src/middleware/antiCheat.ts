@@ -6,6 +6,10 @@ export interface AntiCheatValidationResult {
   reasons: string[];
 }
 
+const MAX_SCORE_FCFA = 500_000;
+const MAX_FCFA_PER_SEC = 600;
+const MAX_COMBO = 100;
+
 /**
  * Vérifie la cohérence métier des scores Rush / Carrière afin de bloquer les soumissions truquées.
  */
@@ -16,12 +20,22 @@ export function validateScorePlausibility(input: LeaderboardSubmitRequest): Anti
     reasons.push('Durée de session hors plage autorisée (10s..600s)');
   }
 
+  if (input.scoreFcfa > MAX_SCORE_FCFA) {
+    reasons.push(`Score (${input.scoreFcfa} FCFA) supérieur au plafond absolu (${MAX_SCORE_FCFA} FCFA)`);
+  }
+
+  if (input.durationSec > 0 && input.scoreFcfa / input.durationSec > MAX_FCFA_PER_SEC) {
+    reasons.push(
+      `Rythme de gain (${Math.round(input.scoreFcfa / input.durationSec)} FCFA/s) supérieur au plafond (${MAX_FCFA_PER_SEC} FCFA/s)`
+    );
+  }
+
   const maxDeliveries = Math.ceil(input.durationSec / 4) + 2;
   if (input.deliveries > maxDeliveries) {
     reasons.push(`Nombre de livraisons (${input.deliveries}) incohérent pour ${input.durationSec}s`);
   }
 
-  const maxCombo = Math.max(5, input.deliveries + 5);
+  const maxCombo = Math.min(MAX_COMBO, Math.max(5, input.deliveries + 5));
   if (input.bestCombo > maxCombo) {
     reasons.push(`Combo (${input.bestCombo}) incohérent pour ${input.deliveries} livraisons`);
   }

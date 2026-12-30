@@ -69,14 +69,15 @@ export function createStationBeacon(
 ): AnimatedBeaconHandle {
   const accent = new THREE.Color(station.accentColor);
   const group = new THREE.Group();
-  group.position.set(station.x, 0.04, station.z);
+  group.position.set(station.x, 0, station.z);
 
-  const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(1.15, 0.08, 8, 28));
-  ringGeo.rotateX(Math.PI / 2);
+  const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(1.15, 0.075, 8, 28));
   const ringMat = registry.trackMaterial(
     new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.92 })
   );
   const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.08;
   group.add(ring);
 
   const discGeo = registry.trackGeometry(new THREE.CircleGeometry(1.05, 24));
@@ -85,11 +86,13 @@ export function createStationBeacon(
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.16,
       depthWrite: false,
     })
   );
-  group.add(new THREE.Mesh(discGeo, discMat));
+  const disc = new THREE.Mesh(discGeo, discMat);
+  disc.position.y = 0.04;
+  group.add(disc);
 
   const signTex = textures.getSignTexture(station.label, station.sublabel, station.accentColor, '#0F172A');
   const signMat = registry.trackMaterial(
@@ -164,22 +167,24 @@ export function createExitDoorVisual(
   sign.rotation.y = Math.PI;
   group.add(sign);
 
-  // Anneau sol de sortie
-  const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(1.35, 0.08, 8, 28));
-  ringGeo.rotateX(Math.PI / 2);
+  // Anneau sol de sortie bien à plat sur le sol (rotation.x = PI/2, y = 0.08)
+  const ringGeo = registry.trackGeometry(new THREE.TorusGeometry(1.35, 0.075, 8, 28));
   const ringMat = registry.trackMaterial(
     new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.9 })
   );
   const ring = new THREE.Mesh(ringGeo, ringMat);
-  ring.position.set(exitZone.x, 0.05, exitZone.z);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(exitZone.x, 0.08, exitZone.z);
   group.add(ring);
 
   scene.add(group);
 
   return {
     update(elapsedSec: number) {
-      ring.rotation.z = -elapsedSec * 1.05;
-      doorGlowMat.opacity = 0.22 + Math.sin(elapsedSec * 3.0) * 0.08;
+      ring.rotation.z = -elapsedSec * 0.9;
+      const pulse = 1 + Math.sin(elapsedSec * 3.0) * 0.045;
+      ring.scale.setScalar(pulse);
+      doorGlowMat.opacity = 0.14 + Math.sin(elapsedSec * 3.0) * 0.04;
     },
   };
 }

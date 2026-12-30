@@ -401,15 +401,23 @@ export function WorldMapModal({
       ctx.stroke();
 
       ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'left';
       const label =
         poi.kind === 'interior' && poi.interiorId
           ? INTERIORS_CATALOG[poi.interiorId].shortName
           : poi.title;
-      ctx.fillStyle = '#0B1220';
-      ctx.fillText(label, px + 10, py + 4);
-      ctx.fillStyle = '#F8F4EC';
-      ctx.fillText(label, px + 9, py + 3);
+      if (poi.kind === 'monument') {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#0B1220';
+        ctx.fillText(label, px + 1, py + 17);
+        ctx.fillStyle = '#F8F4EC';
+        ctx.fillText(label, px, py + 16);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#0B1220';
+        ctx.fillText(label, px + 10, py + 4);
+        ctx.fillStyle = '#F8F4EC';
+        ctx.fillText(label, px + 9, py + 3);
+      }
     }
 
     // 8. Cible de mission active
