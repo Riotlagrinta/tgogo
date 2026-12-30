@@ -2,7 +2,15 @@
 
 @layer base {
   :root {
+    --tg-yellow: #facc15;
+    --tg-emerald: #15803d;
+    --tg-crimson: #dc2626;
+    --tg-ochre: #ea580c;
+    --tg-ink: #0b1220;
+    --tg-sand: #f8f4ec;
+
     --font-display: 'Syne', 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --font-numeric: 'Space Grotesk', system-ui, -apple-system, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
 
@@ -14,6 +22,175 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    background-color: var(--tg-ink);
+    color: var(--tg-sand);
     font-family: var(--font-sans);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--tg-yellow);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-numeric {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-hud-root {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tg-panel {
+  background: rgba(11, 18, 32, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(248, 244, 236, 0.14);
+  box-shadow: 0 12px 32px -12px rgba(2, 6, 23, 0.7);
+}
+
+.tg-panel-strong {
+  background: rgba(11, 18, 32, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(250, 204, 21, 0.22);
+  box-shadow: 0 20px 50px -16px rgba(2, 6, 23, 0.85);
+}
+
+.tg-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  background: rgba(11, 18, 32, 0.74);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(248, 244, 236, 0.16);
+  padding: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--tg-sand);
+}
+
+.tg-btn-primary {
+  background: linear-gradient(135deg, #facc15 0%, #eab308 100%);
+  color: #0b1220;
+  font-weight: 800;
+  box-shadow: 0 10px 24px -8px rgba(250, 204, 21, 0.55);
+  transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+.tg-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.tg-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tg-btn-emerald {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  color: #f8f4ec;
+  font-weight: 800;
+  box-shadow: 0 10px 24px -8px rgba(21, 128, 61, 0.55);
+  transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+.tg-btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.tg-btn-emerald:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tg-wax-stripe {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--tg-emerald) 0%,
+    var(--tg-emerald) 34%,
+    var(--tg-yellow) 34%,
+    var(--tg-yellow) 68%,
+    var(--tg-crimson) 68%,
+    var(--tg-crimson) 100%
+  );
+}
+
+.tg-scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(250, 204, 21, 0.35) rgba(11, 18, 32, 0.4);
+}
+
+.tg-safe-hud {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+  padding-left: max(0.625rem, env(safe-area-inset-left));
+  padding-right: max(0.625rem, env(safe-area-inset-right));
+}
+
+@keyframes tgPulseUrgent {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
+  }
+  50% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 8px rgba(220, 38, 38, 0);
+  }
+}
+
+@keyframes tgToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tgRingPulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.animate-tg-urgent {
+  animation: tgPulseUrgent 0.9s ease-in-out infinite;
+}
+
+.animate-tg-toast {
+  animation: tgToastIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tg-urgent,
+  .animate-tg-toast {
+    animation: none;
   }
 }
