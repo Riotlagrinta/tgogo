@@ -1,0 +1,19 @@
+{
+  "name": "TGOGO — Zem & Street Rush 3D à Lomé",
+  "short_name": "TGOGO",
+  "description": "Jeu d'action-course 3D dans les vraies rues de Lomé, Togo : Zemidjan, livraisons chrono, personnalisation et 4 lieux cultes visitables.",
+  "lang": "fr",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0F172A",
+  "theme_color": "#FACC15",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
