@@ -1,0 +1,61 @@
+# TGOGO — Monument de l'Indépendance de Lomé (Place de l'Indépendance)
+# Repère Sculta : Z-up, base posée sur z = 0, diamètre ~24 m, hauteur ~19 m
+
+# --- ESPLANADE & TRIPLE EMMARCHEMENT OCTOGONAL ---
+_step1 = extrude2d(regpoly2d(16, 12.2), 0.0, 0.45)
+_step2 = extrude2d(regpoly2d(16, 10.6), 0.45, 0.90)
+_step3 = extrude2d(regpoly2d(16, 9.0), 0.90, 1.35)
+plaza_steps = (_step1 | add(_step2) | add(_step3)) | mat("stone_warm", color=(0.86, 0.82, 0.74), metallic=0.05, roughness=0.78)
+
+# Anneau décoratif au sol vert-jaune-rouge togolais
+plaza_ring_green = pipe(8.6, 7.6, 0.08, segs=32) | move(0, 0, 1.35) | mat("togo_green", color=(0.08, 0.45, 0.24), metallic=0.05, roughness=0.65)
+plaza_ring_gold = pipe(7.5, 7.0, 0.09, segs=32) | move(0, 0, 1.35) | mat("togo_gold", color=(0.90, 0.72, 0.14), metallic=0.55, roughness=0.35)
+
+# --- SOCLE MONUMENTAL CENTRAL ---
+_plinth_low = box(6.8, 6.8, 1.6) | bevel("vertical", 0.55, segs=1) | move(0, 0, 2.15)
+_plinth_mid = box(5.4, 5.4, 1.4) | bevel("vertical", 0.42, segs=1) | move(0, 0, 3.65)
+_plinth_cap = box(5.8, 5.8, 0.35) | bevel("all", 0.08, segs=1) | move(0, 0, 4.50)
+central_plinth = (_plinth_low | add(_plinth_mid) | add(_plinth_cap)) | mat("marble_white", color=(0.94, 0.93, 0.90), metallic=0.08, roughness=0.48)
+
+# Bandeau doré commémoratif sur le socle
+plinth_gold_band = box(5.55, 5.55, 0.28) | bevel("vertical", 0.42, segs=1) | move(0, 0, 3.65) | mat("bronze_gold", color=(0.86, 0.66, 0.16), metallic=0.82, roughness=0.28)
+
+# --- LES 4 GRANDES ARCHES SCULPTURALES ÉLANCÉES (SILHOUETTE CULTISSIME DE LOMÉ) ---
+_arch_path = bezier([
+  (5.6, 0, 1.35),
+  (6.2, 0, 7.5),
+  (4.4, 0, 13.8),
+  (1.5, 0, 17.0)
+], segs=18)
+_arch_rib = sweep(rect2d(0.95, 0.70, r=0.10, segs=4), _arch_path, scale_end=0.52, cap="flat")
+monument_arches = (_arch_rib | radial(4, axis="z")) | smooth(30) | mat("marble_white", color=(0.95, 0.94, 0.91), metallic=0.08, roughness=0.42)
+
+# Couronne sommitale reliant les 4 arches
+crown_ring = torus(1.55, 0.34, segs=24, rings=10) | move(0, 0, 17.0) | mat("bronze_gold", color=(0.88, 0.68, 0.16), metallic=0.85, roughness=0.25)
+
+# --- OBÉLISQUE / SCULPTURE CENTRALE + FLAMME DE L'INDÉPENDANCE ---
+_sculpture = loft([
+  (4.65, regpoly2d(8, 1.45)),
+  (7.80, regpoly2d(8, 1.05)),
+  (11.80, regpoly2d(8, 0.85)),
+  (14.60, regpoly2d(8, 0.55)),
+  (15.60, regpoly2d(8, 0.35))
+])
+central_monument = _sculpture | mat("bronze_dark", color=(0.42, 0.31, 0.18), metallic=0.72, roughness=0.35)
+
+# Vasque + Flamme dorée lumineuse au sommet (visible de nuit depuis toute l'avenue !)
+_bowl = revolve([(0.28, 15.55), (0.85, 16.05), (0.95, 16.35), (0.65, 16.35), (0.35, 15.95)], segs=20) | mat("bronze_gold", color=(0.88, 0.68, 0.16), metallic=0.85, roughness=0.25)
+_flame = loft([
+  (16.20, circle2d(0.52, segs=16)),
+  (17.10, circle2d(0.66, segs=16)),
+  (18.20, circle2d(0.32, segs=16)),
+  (19.35, circle2d(0.05, segs=12))
+]) | smooth(45) | mat("flame_emissive", color=(1.0, 0.78, 0.18), metallic=0.1, roughness=0.2, emissive=(1.0, 0.62, 0.10))
+flame_bowl = _bowl
+eternal_flame = _flame
+
+# --- 8 COLONNES LUMINEUSES PÉRIPHÉRIQUES ---
+_post_shaft = cyl(0.16, 2.4, segs=10) | move(11.1, 0, 1.65)
+_post_cap = cyl(0.26, 0.18, segs=10) | move(11.1, 0, 2.88)
+plaza_lamp_posts = (_post_shaft | add(_post_cap) | radial(8, axis="z")) | mat("stone_warm", color=(0.84, 0.80, 0.72), metallic=0.1, roughness=0.65)
+plaza_lamp_globes = (sphere(0.30, segs=12, rings=8) | move(11.1, 0, 3.22) | radial(8, axis="z")) | mat("lamp_emissive", color=(1.0, 0.94, 0.75), metallic=0.05, roughness=0.2, emissive=(1.0, 0.88, 0.55))

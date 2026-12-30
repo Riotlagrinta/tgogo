@@ -1,0 +1,122 @@
+# TGOGO — Moto sportive Haojue DR 160 (Lomé Street King)
+# Repère Sculta : Z-up, avant vers +Y, pneus posés sur z = 0
+# Empattement 1.36 m : roue arrière y = -0.68, roue avant y = +0.68, rayon R = 0.31 m
+
+# --- ROUE ARRIÈRE (pivot au centre de l'essieu pour rotation 3D) ---
+_r_tire = torus(0.242, 0.068, segs=24, rings=12) | rot(0, 90, 0) | mat("tire_rubber", color=(0.11, 0.11, 0.12), metallic=0.05, roughness=0.88)
+_r_rim = torus(0.185, 0.022, segs=24, rings=10) | rot(0, 90, 0) | mat("alloy_dark", color=(0.22, 0.24, 0.27), metallic=0.82, roughness=0.28)
+_r_stripe = torus(0.205, 0.008, segs=24, rings=8) | rot(0, 90, 0) | mat("paint_primary", color=(0.86, 0.15, 0.15), metallic=0.45, roughness=0.3)
+_r_hub = cyl(0.052, 0.14, segs=16, axis="x") | mat("alloy_dark", color=(0.22, 0.24, 0.27), metallic=0.82, roughness=0.28)
+_r_spoke = box(0.028, 0.022, 0.17) | move(0, 0, 0.095) | radial(5, axis="x") | mat("alloy_dark", color=(0.25, 0.27, 0.30), metallic=0.85, roughness=0.25)
+_r_disc = pipe(0.115, 0.055, 0.010, segs=20) | rot(0, 90, 0) | move(-0.072, 0, 0) | mat("steel_bright", color=(0.75, 0.78, 0.82), metallic=0.92, roughness=0.2)
+
+wheel_rear_tire = _r_tire | move(0, -0.68, 0.31) | group("wheel_rear") | pivot((0, -0.68, 0.31))
+wheel_rear_rim = (_r_rim | add(_r_hub) | add(_r_spoke)) | move(0, -0.68, 0.31) | group("wheel_rear") | pivot((0, -0.68, 0.31))
+wheel_rear_stripe = _r_stripe | move(0, -0.68, 0.31) | group("wheel_rear") | pivot((0, -0.68, 0.31))
+wheel_rear_disc = _r_disc | move(0, -0.68, 0.31) | group("wheel_rear") | pivot((0, -0.68, 0.31))
+
+# --- ROUE AVANT (pivot au centre de l'essieu pour rotation 3D) ---
+_f_tire = torus(0.248, 0.056, segs=24, rings=12) | rot(0, 90, 0) | mat("tire_rubber", color=(0.11, 0.11, 0.12), metallic=0.05, roughness=0.88)
+_f_rim = torus(0.195, 0.020, segs=24, rings=10) | rot(0, 90, 0) | mat("alloy_dark", color=(0.22, 0.24, 0.27), metallic=0.82, roughness=0.28)
+_f_stripe = torus(0.212, 0.007, segs=24, rings=8) | rot(0, 90, 0) | mat("paint_primary", color=(0.86, 0.15, 0.15), metallic=0.45, roughness=0.3)
+_f_hub = cyl(0.045, 0.12, segs=16, axis="x") | mat("alloy_dark", color=(0.22, 0.24, 0.27), metallic=0.82, roughness=0.28)
+_f_spoke = box(0.022, 0.020, 0.18) | move(0, 0, 0.10) | radial(5, axis="x") | mat("alloy_dark", color=(0.25, 0.27, 0.30), metallic=0.85, roughness=0.25)
+_f_disc = pipe(0.122, 0.062, 0.009, segs=20) | rot(0, 90, 0) | move(0.062, 0, 0) | mat("steel_bright", color=(0.75, 0.78, 0.82), metallic=0.92, roughness=0.2)
+
+wheel_front_tire = _f_tire | move(0, 0.68, 0.31) | group("wheel_front") | pivot((0, 0.68, 0.31))
+wheel_front_rim = (_f_rim | add(_f_hub) | add(_f_spoke)) | move(0, 0.68, 0.31) | group("wheel_front") | pivot((0, 0.68, 0.31))
+wheel_front_stripe = _f_stripe | move(0, 0.68, 0.31) | group("wheel_front") | pivot((0, 0.68, 0.31))
+wheel_front_disc = _f_disc | move(0, 0.68, 0.31) | group("wheel_front") | pivot((0, 0.68, 0.31))
+
+# --- CHÂSSIS TREILLIS, BRAS OSCILLANT & MOTEUR 160cc ---
+_swing_r = box(0.045, 0.56, 0.07) | move(0.10, -0.42, 0.32) | rot(-5, 0, 0)
+_swing_l = _swing_r | mirror("x")
+_frame_tube_r = tube([(0.10, -0.22, 0.44), (0.12, 0.06, 0.68), (0.07, 0.42, 0.82)], r=0.022, segs=10)
+_frame_tube_l = _frame_tube_r | mirror("x")
+_subframe_r = tube([(0.10, -0.20, 0.54), (0.09, -0.58, 0.78), (0.07, -0.84, 0.88)], r=0.018, segs=10)
+_subframe_l = _subframe_r | mirror("x")
+_cradle_r = tube([(0.06, 0.40, 0.80), (0.09, 0.28, 0.34), (0.09, -0.18, 0.32)], r=0.019, segs=10)
+_cradle_l = _cradle_r | mirror("x")
+chassis = (_swing_r | add(_swing_l) | add(_frame_tube_r) | add(_frame_tube_l) | add(_subframe_r) | add(_subframe_l) | add(_cradle_r) | add(_cradle_l)) | mat("chassis_dark", color=(0.14, 0.15, 0.17), metallic=0.55, roughness=0.45)
+
+_shock = cyl(0.032, 0.28, segs=12) | rot(-32, 0, 0) | move(0, -0.34, 0.50) | mat("shock_gold", color=(0.90, 0.68, 0.12), metallic=0.85, roughness=0.22)
+mono_shock = _shock
+
+_crankcase = box(0.24, 0.34, 0.22) | bevel("all", 0.025, segs=1) | move(0, 0.02, 0.39)
+_clutch_cover = cyl(0.095, 0.05, segs=16, axis="x") | move(0.13, -0.02, 0.38)
+_stator_cover = cyl(0.088, 0.05, segs=16, axis="x") | move(-0.13, -0.01, 0.38)
+_cyl_core = box(0.16, 0.17, 0.22) | rot(14, 0, 0) | move(0, 0.11, 0.57)
+_fins = [box(0.20, 0.21, 0.012) | rot(14, 0, 0) | move(0, 0.11 + i * 0.008, 0.50 + i * 0.028) for i in range(6)]
+engine = (_crankcase | add(_clutch_cover) | add(_stator_cover) | add(_cyl_core) | add(_fins)) | mat("engine_alu", color=(0.30, 0.33, 0.38), metallic=0.78, roughness=0.36)
+
+# Sabot moteur sportif bas
+belly_pan = extrude2d([(-0.18, 0.24), (0.34, 0.27), (0.38, 0.36), (0.14, 0.40), (-0.18, 0.33)], -0.11, 0.11, plane="yz") | mat("trim_matte", color=(0.12, 0.13, 0.15), metallic=0.15, roughness=0.68)
+
+# --- ÉCHAPPEMENT SPORT LATÉRAL DROIT ---
+_exh_header = tube([(0.06, 0.22, 0.56), (0.15, 0.26, 0.32), (0.16, -0.18, 0.28), (0.18, -0.44, 0.36)], r=0.022, segs=10) | mat("steel_bright", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.22)
+_exh_can = cone(0.056, 0.066, 0.44, segs=14) | rot(-64, 0, 0) | move(0.20, -0.62, 0.47) | mat("exhaust_ti", color=(0.45, 0.48, 0.52), metallic=0.85, roughness=0.28)
+_exh_tip = cyl(0.045, 0.06, segs=12) | rot(-64, 0, 0) | move(0.20, -0.82, 0.57) | mat("trim_matte", color=(0.10, 0.10, 0.12), metallic=0.25, roughness=0.65)
+exhaust_header = _exh_header
+exhaust_canister = _exh_can
+exhaust_tip = _exh_tip
+
+# --- FOURCHE INVERSÉE + GARDE-BOUE AVANT + GUIDON & RÉTROS ---
+_fork_upper_r = cyl(0.025, 0.34, segs=12) | rot(-24, 0, 0) | move(0.10, 0.51, 0.73)
+_fork_upper_l = _fork_upper_r | mirror("x")
+fork_uppers = (_fork_upper_r | add(_fork_upper_l)) | mat("fork_gold", color=(0.88, 0.68, 0.18), metallic=0.88, roughness=0.20)
+
+_fork_lower_r = cyl(0.019, 0.36, segs=12) | rot(-24, 0, 0) | move(0.10, 0.62, 0.46)
+_fork_lower_l = _fork_lower_r | mirror("x")
+_triple_top = box(0.25, 0.08, 0.03) | move(0, 0.44, 0.87)
+_triple_bot = box(0.24, 0.07, 0.03) | move(0, 0.50, 0.72)
+fork_lowers = (_fork_lower_r | add(_fork_lower_l) | add(_triple_top) | add(_triple_bot)) | mat("steel_bright", color=(0.78, 0.80, 0.84), metallic=0.90, roughness=0.22)
+
+# Garde-boue avant sportif
+front_fender = extrude2d([(0.44, 0.56), (0.64, 0.65), (0.85, 0.61), (0.82, 0.56), (0.64, 0.60), (0.48, 0.52)], -0.075, 0.075, plane="yz") | mat("paint_primary", color=(0.86, 0.15, 0.15), metallic=0.45, roughness=0.30)
+
+# Guidon streetfighter + poignées + rétroviseurs
+_hbar = tube([(-0.37, 0.36, 0.96), (-0.22, 0.42, 0.96), (-0.08, 0.44, 0.92), (0.08, 0.44, 0.92), (0.22, 0.42, 0.96), (0.37, 0.36, 0.96)], r=0.015, segs=10) | mat("alloy_dark", color=(0.18, 0.20, 0.22), metallic=0.75, roughness=0.32)
+_grip_r = cyl(0.022, 0.13, segs=12, axis="x") | rot(0, 0, -18) | move(0.32, 0.38, 0.96)
+_grip_l = _grip_r | mirror("x")
+_mirror_stem_r = tube([(0.20, 0.42, 0.96), (0.26, 0.45, 1.11)], r=0.008, segs=8)
+_mirror_stem_l = _mirror_stem_r | mirror("x")
+_mirror_head_r = box(0.11, 0.035, 0.065) | bevel("all", 0.008, segs=1) | rot(0, 8, -15) | move(0.30, 0.46, 1.12)
+_mirror_head_l = _mirror_head_r | mirror("x")
+_dash = box(0.15, 0.06, 0.08) | rot(-32, 0, 0) | move(0, 0.50, 0.97)
+handlebars = _hbar
+cockpit_trim = (_grip_r | add(_grip_l) | add(_mirror_stem_r) | add(_mirror_stem_l) | add(_mirror_head_r) | add(_mirror_head_l) | add(_dash)) | mat("trim_matte", color=(0.11, 0.12, 0.14), metallic=0.18, roughness=0.65)
+
+# --- RÉSERVOIR SCULPTÉ DR 160 + ÉCOPES LATÉRALES + TÊTE DE FOURCHE ---
+_tank_main = loft([
+  (0.68, rect2d(0.34, 0.52, r=0.08, segs=6)),
+  (0.82, rect2d(0.38, 0.50, r=0.10, segs=6)),
+  (0.95, rect2d(0.28, 0.40, r=0.09, segs=6)),
+  (1.01, rect2d(0.16, 0.24, r=0.06, segs=6))
+]) | move(0, 0.14, 0)
+_shroud_r = extrude2d([(0.12, 0.64), (0.46, 0.72), (0.50, 0.84), (0.28, 0.90), (0.04, 0.76)], 0.15, 0.22, plane="yz")
+_shroud_l = _shroud_r | mirror("x")
+_tail_cowl = extrude2d([(-0.98, 0.94), (-0.48, 0.84), (-0.36, 0.74), (-0.72, 0.76), (-0.96, 0.86)], -0.11, 0.11, plane="yz")
+_head_mask = extrude2d([(0.46, 0.76), (0.66, 0.80), (0.62, 0.98), (0.46, 0.96)], -0.11, 0.11, plane="yz")
+body_paint = (_tank_main | add(_shroud_r) | add(_shroud_l) | add(_tail_cowl) | add(_head_mask)) | smooth(35) | mat("paint_primary", color=(0.86, 0.15, 0.15), metallic=0.45, roughness=0.28)
+
+# Bouchon réservoir + mini bulle fumée + garde-boue arrière + plaque TG
+_tank_cap = cyl(0.052, 0.025, segs=16) | move(0, 0.17, 1.015) | mat("steel_bright", color=(0.76, 0.79, 0.82), metallic=0.90, roughness=0.20)
+_visor = extrude2d([(0.52, 0.96), (0.64, 0.97), (0.56, 1.08), (0.49, 1.06)], -0.095, 0.095, plane="yz") | mat("glass_tint", color=(0.08, 0.10, 0.14), metallic=0.2, roughness=0.12)
+_rear_fender = extrude2d([(-1.04, 0.64), (-0.86, 0.84), (-0.81, 0.82), (-0.99, 0.61)], -0.065, 0.065, plane="yz") | mat("trim_matte", color=(0.12, 0.13, 0.15), metallic=0.15, roughness=0.72)
+_plate = box(0.14, 0.015, 0.095) | rot(26, 0, 0) | move(0, -1.01, 0.67) | mat("plate_tg", color=(0.96, 0.96, 0.92), metallic=0.05, roughness=0.4)
+_grab_r = tube([(0.12, -0.58, 0.86), (0.14, -0.82, 0.94), (0.08, -0.94, 0.95)], r=0.015, segs=8)
+_grab_l = _grab_r | mirror("x")
+tank_cap = _tank_cap
+windscreen = _visor
+rear_fender = _rear_fender
+license_plate = _plate
+grab_rails = (_grab_r | add(_grab_l)) | mat("alloy_dark", color=(0.20, 0.22, 0.26), metallic=0.7, roughness=0.35)
+
+# --- SELLE BIPLACE PROFILÉE ---
+_seat_rider = box(0.27, 0.36, 0.09) | bevel("all", 0.032, segs=1) | rot(-6, 0, 0) | move(0, -0.26, 0.77)
+_seat_pillion = box(0.22, 0.34, 0.08) | bevel("all", 0.026, segs=1) | rot(7, 0, 0) | move(0, -0.62, 0.86)
+seat = (_seat_rider | add(_seat_pillion)) | mat("seat_leather", color=(0.12, 0.12, 0.14), metallic=0.05, roughness=0.82)
+
+# --- OPTIQUE PHARE AVANT LED + FEU STOP ARRIÈRE ---
+headlight = extrude2d([(0.63, 0.81), (0.68, 0.83), (0.65, 0.95), (0.60, 0.94)], -0.078, 0.078, plane="yz") | mat("headlight_emissive", color=(1.0, 0.97, 0.86), metallic=0.1, roughness=0.15, emissive=(1.0, 0.95, 0.75))
+taillight = box(0.14, 0.035, 0.05) | move(0, -0.96, 0.90) | mat("taillight_emissive", color=(0.95, 0.12, 0.12), metallic=0.1, roughness=0.2, emissive=(0.95, 0.08, 0.08))

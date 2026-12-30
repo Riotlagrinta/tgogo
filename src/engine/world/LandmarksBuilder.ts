@@ -4,6 +4,7 @@ import type { InteriorId, LightingPreset, MapData, MapLandmark, MapMonument } fr
 import type { DisposableRegistry } from '../DisposableRegistry';
 import type { LightingController } from './LightingController';
 import type { ProceduralTextures } from './ProceduralTextures';
+import { tryLoadCustomGlb } from './VehicleFactory';
 
 export interface StaticCircleCollider {
   readonly id: string;
@@ -602,6 +603,48 @@ export class LandmarksBuilder {
     this.flameMesh = new THREE.Mesh(flameGeo, flameMat);
     this.flameMesh.position.set(0, 34.4, 0);
     root.add(this.flameMesh);
+
+    // Enrichissement progressif avec le Monument de l'Indépendance sculpté via Sculta (.glb)
+    let monumentDisposed = false;
+    registry.trackCallback(() => {
+      monumentDisposed = true;
+    });
+    void tryLoadCustomGlb('/models/monument_independance.glb').then((template) => {
+      if (!template || monumentDisposed) {
+        return;
+      }
+      const glbMonument = template.clone(true);
+      glbMonument.scale.setScalar(1.38);
+      glbMonument.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+          const mat = node.material;
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (mat.name === 'flame_emissive') {
+              const clonedFlame = registry.trackMaterial(mat.clone());
+              clonedFlame.emissive.set(0xf59e0b);
+              clonedFlame.emissiveIntensity = 1.25;
+              lighting.registerEmissiveMaterial(clonedFlame, 1.9);
+              node.material = clonedFlame;
+            } else if (mat.name === 'lamp_emissive') {
+              const clonedLamp = registry.trackMaterial(mat.clone());
+              clonedLamp.emissive.set(0xfef08a);
+              clonedLamp.emissiveIntensity = 0.25;
+              lighting.registerEmissiveMaterial(clonedLamp, 1.6);
+              node.material = clonedLamp;
+            }
+          }
+        }
+      });
+      if (mesh) {
+        mesh.visible = false;
+      }
+      if (this.flameMesh) {
+        this.flameMesh.visible = false;
+      }
+      root.add(glbMonument);
+    });
 
     // 4 drapeaux du Togo encadrant la Place de l'Indépendance
     for (let i = 0; i < 4; i += 1) {

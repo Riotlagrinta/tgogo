@@ -35,17 +35,28 @@ export interface VehicleRig {
 }
 
 const gltfLoader = new GLTFLoader();
+const glbPromiseCache = new Map<string, Promise<THREE.Group | null>>();
+
+const VEHICLE_GLB_CONFIG: Partial<
+  Record<VehicleId, { readonly url: string; readonly scale: number; readonly rotY: number }>
+> = {
+  dr160: { url: '/models/dr160.glb', scale: 1.06, rotY: Math.PI },
+};
 
 /**
- * Permet de charger ultérieurement un modèle 3D `.glb` personnalisé sans modifier l'architecture moteur.
+ * Charge et met en cache un modèle 3D `.glb` (Sculta / Blender) sans bloquer le rendu initial.
  */
 export async function tryLoadCustomGlb(url: string): Promise<THREE.Group | null> {
-  try {
-    const gltf = await gltfLoader.loadAsync(url);
-    return gltf.scene;
-  } catch {
-    return null;
+  const existing = glbPromiseCache.get(url);
+  if (existing) {
+    return existing;
   }
+  const promise = gltfLoader
+    .loadAsync(url)
+    .then((gltf) => gltf.scene)
+    .catch(() => null);
+  glbPromiseCache.set(url, promise);
+  return promise;
 }
 
 /**
@@ -374,6 +385,11 @@ export function createVehicleMesh(
   let riderPivot: THREE.Object3D | null = null;
   let riderCharacter: CharacterRig | null = null;
   const nitroFlames: THREE.Mesh[] = [];
+  const proceduralOnlyNodes: THREE.Object3D[] = [];
+  let isDisposed = false;
+  registry.trackCallback(() => {
+    isDisposed = true;
+  });
 
   const addHeadlightBeam = (parent: THREE.Object3D, x: number, y: number, z: number, len: number): void => {
     const coneGeo = registry.trackGeometry(new THREE.ConeGeometry(len * 0.26, len, 10, 1, true));
@@ -381,6 +397,7 @@ export function createVehicleMesh(
     coneGeo.translate(0, 0, len * 0.5);
     const cone = new THREE.Mesh(coneGeo, beamMat);
     cone.position.set(x, y, z);
+    cone.userData.keepWithGlb = true;
     parent.add(cone);
   };
 
@@ -685,6 +702,69 @@ export function createVehicleMesh(
     plate.position.set(0, chassisY - 0.08, -l * 0.5 - 0.05);
     plate.rotation.y = Math.PI;
     bodyGroup.add(plate);
+  }
+
+  // Enrichissement progressif via modèle `.glb` Sculta / Blender s'il existe pour ce véhicule
+  const glbConfig = VEHICLE_GLB_CONFIG[vehicleId];
+  if (glbConfig) {
+    for (const child of bodyGroup.children) {
+      if (
+        child !== riderPivot &&
+        !nitroFlames.includes(child as THREE.Mesh) &&
+        !child.userData.keepWithGlb
+      ) {
+        proceduralOnlyNodes.push(child);
+      }
+    }
+
+    void tryLoadCustomGlb(glbConfig.url).then((template) => {
+      if (!template || isDisposed) {
+        return;
+      }
+      const glbScene = template.clone(true);
+      glbScene.rotation.y = glbConfig.rotY;
+      glbScene.scale.setScalar(glbConfig.scale);
+
+      const glbWheels: THREE.Object3D[] = [];
+      glbScene.traverse((node) => {
+        if (node.name === 'wheel_front' || node.name === 'wheel_rear') {
+          glbWheels.push(node);
+        }
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+          const origMat = node.material;
+          if (origMat instanceof THREE.Material) {
+            if (origMat.name === 'paint_primary') {
+              node.material = paintMat;
+            } else if (origMat.name === 'headlight_emissive') {
+              node.material = headlightMat;
+            } else if (origMat.name === 'taillight_emissive') {
+              node.material = brakeLightMat;
+            }
+          }
+        }
+      });
+
+      for (const procNode of proceduralOnlyNodes) {
+        if (procNode === frontSteerPivot) {
+          for (const sub of procNode.children) {
+            if (!sub.userData.keepWithGlb) {
+              sub.visible = false;
+            }
+          }
+        } else {
+          procNode.visible = false;
+        }
+      }
+
+      if (glbWheels.length > 0) {
+        wheels.length = 0;
+        wheels.push(...glbWheels);
+      }
+
+      bodyGroup.add(glbScene);
+    });
   }
 
   return {
