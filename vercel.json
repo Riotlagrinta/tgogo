@@ -9,7 +9,7 @@
       "destination": "https://kelvyn-ideapad-3-15iil05.taild07b3d.ts.net:8443/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|map/|models/|manifest\\.webmanifest$|favicon\\.svg$).*)",
+      "source": "/((?!api/|assets/|map/|models/|textures/|manifest\\.webmanifest$|favicon\\.svg$).*)",
       "destination": "/index.html"
     }
   ],
@@ -55,6 +55,15 @@
     },
     {
       "source": "/models/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
+    },
+    {
+      "source": "/textures/(.*)",
       "headers": [
         {
           "key": "Cache-Control",

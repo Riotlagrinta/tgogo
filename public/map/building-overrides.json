@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "overrides": [
+    {
+      "overtureId": "7e03dd4c-0223-4023-910a-41b49fceab97",
+      "label": "Cathédrale du Sacré-Cœur",
+      "modelUrl": "/models/cathedrale_lome.glb",
+      "position": [1537.4, 439.0],
+      "lat": 6.12493,
+      "lon": 1.22639,
+      "offsetY": 0,
+      "rotationY": 0.15,
+      "scale": 1.0,
+      "footprintRadius": 28,
+      "colliderRadius": 19
+    },
+    {
+      "overtureId": "93e67ccf-9bd3-4993-8687-bbb199b4dcf3",
+      "label": "Palais de Justice de Lomé",
+      "modelUrl": null,
+      "position": [779.2, 702.2],
+      "lat": 6.12255,
+      "lon": 1.21954,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 26
+    },
+    {
+      "overtureId": "1ccd949c-bb70-4606-ba26-deadd29dfd70",
+      "label": "Halle Grand Marché (Est)",
+      "modelUrl": null,
+      "position": [1639.2, 316.3],
+      "lat": 6.12604,
+      "lon": 1.22731,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 30
+    },
+    {
+      "overtureId": "a694d92b-fd34-47db-929b-8a5587a6c58d",
+      "label": "Direction des Postes",
+      "modelUrl": null,
+      "position": [-47.6, -13.3],
+      "lat": 6.12902,
+      "lon": 1.21207,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 20,
+      "allowNearMonument": false
+    }
+  ]
+}

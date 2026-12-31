@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "map:build": "node scripts/build-lome-map.mjs",
+    "map:tiles": "python scripts/build-overture-tiles.py",
+    "assets:pbr": "python scripts/fetch-pbr-textures.py",
     "test": "vitest run"
   },
   "dependencies": {

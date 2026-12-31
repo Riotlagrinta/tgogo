@@ -14,6 +14,11 @@ server/dist/
 # Map builder cache
 scripts/.cache/
 
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
 # SQLite & runtime server data
 server/data/
 *.db
