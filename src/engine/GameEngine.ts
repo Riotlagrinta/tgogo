@@ -26,14 +26,17 @@ import {
 } from './graphics/VolumetricAndPostFx';
 import { InteriorManager } from './interiors/InteriorManager';
 import { MissionManager } from './sim/MissionManager';
+import { PedestrianSystem } from './sim/PedestrianSystem';
 import { PlayerFootController } from './sim/PlayerFootController';
 import { SpatialGrid } from './sim/SpatialGrid';
 import { TrafficSystem } from './sim/TrafficSystem';
 import { VehiclePhysics } from './sim/VehiclePhysics';
+import { BuildingOverrideManager } from './world/BuildingOverrideManager';
 import { CityBuilder } from './world/CityBuilder';
 import { LandmarksBuilder } from './world/LandmarksBuilder';
 import { LightingController } from './world/LightingController';
 import { ProceduralTextures } from './world/ProceduralTextures';
+import { TileStreamingManager } from './world/TileStreamingManager';
 import {
   type CharacterRig,
   type VehicleRig,
@@ -68,6 +71,8 @@ export interface EngineDebugStats {
   readonly drawCalls: number;
   readonly geometries: number;
   readonly textures: number;
+  readonly loadedTiles: number;
+  readonly streamedBuildings: number;
 }
 
 export interface EngineCallbacks {
@@ -117,7 +122,10 @@ export class TgogoEngine {
   private readonly particles: ParticleSystem;
   private readonly postFx: PostFxPipeline;
   private readonly spatialGrid: SpatialGrid;
+  private readonly tileStreamer: TileStreamingManager | null;
+  private readonly overrideManager: BuildingOverrideManager | null;
   private readonly traffic: TrafficSystem;
+  private readonly pedestrians: PedestrianSystem;
   private readonly missions: MissionManager;
   private readonly interiors: InteriorManager;
   private readonly sound: SoundEngine;
@@ -218,7 +226,31 @@ export class TgogoEngine {
     this.godRays = new VolumetricGodRays(this.outdoorRegistry);
     this.outdoorScene.add(this.godRays.group);
 
-    this.spatialGrid = new SpatialGrid(mapData, this.landmarks.colliders);
+    this.spatialGrid = new SpatialGrid(mapData, this.landmarks.colliders, {
+      skipCoreBuildings: Boolean(mapData.tilesManifest),
+    });
+
+    if (mapData.tilesManifest) {
+      this.tileStreamer = new TileStreamingManager(
+        mapData.tilesManifest,
+        mapData.bounds,
+        this.textures,
+        this.lighting,
+        this.spatialGrid,
+        this.outdoorRegistry
+      );
+      this.outdoorScene.add(this.tileStreamer.group);
+
+      this.overrideManager = new BuildingOverrideManager(
+        mapData.tilesManifest.overridesUrl,
+        this.spatialGrid,
+        this.lighting
+      );
+      this.outdoorScene.add(this.overrideManager.group);
+    } else {
+      this.tileStreamer = null;
+      this.overrideManager = null;
+    }
 
     this.traffic = new TrafficSystem(
       mapData,
@@ -227,6 +259,9 @@ export class TgogoEngine {
       this.outdoorRegistry
     );
     this.outdoorScene.add(this.traffic.group);
+
+    this.pedestrians = new PedestrianSystem(mapData, this.outdoorRegistry);
+    this.outdoorScene.add(this.pedestrians.group);
 
     this.missions = new MissionManager(
       mapData,
@@ -282,12 +317,19 @@ export class TgogoEngine {
       },
     });
 
-    // 6. Application des réglages initiaux
+    // 6. Application des réglages initiaux & hydratation PBR Poly Haven non-bloquante
     this.setQuality(this.save.settings.quality);
     this.setLighting(this.save.settings.lighting);
     this.setRadio(this.save.settings.radio);
     this.sound.setVolumes(this.save.settings.sfxVolume, this.save.settings.musicVolume);
     this.sound.setVehicleCategory(VEHICLES[this.save.selectedVehicleId].category);
+
+    this.tileStreamer?.prioritizeAt(92, -48);
+    this.textures.hydratePhotoPbr(this.effectiveQuality, () => {
+      if (!this.disposed) {
+        this.city.refreshTextures();
+      }
+    });
 
     // 7. ResizeObserver responsive (desktop & mobile)
     this.handleResize();
@@ -352,6 +394,8 @@ export class TgogoEngine {
     // Shadow map : 512 en 'eco', 1024 en 'auto', 2048 en 'high'
     const shadowPreset: QualityPreset = q === 'eco' ? 'eco' : preset;
     this.lighting.setShadowQuality(shadowPreset);
+    this.tileStreamer?.setQuality(q);
+    this.pedestrians.setQuality(q);
 
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -388,6 +432,7 @@ export class TgogoEngine {
     this.vehiclePhysics.resetAt(spawn[0], spawn[1], -0.45);
     this.vehiclePhysics.addNitro(1);
     this.syncVehicleMeshTransform();
+    this.tileStreamer?.prioritizeAt(spawn[0], spawn[1]);
 
     // Place la caméra directement derrière le véhicule pour une transition nette
     const backX = spawn[0] - Math.sin(-0.45) * 9;
@@ -482,7 +527,9 @@ export class TgogoEngine {
   public setLighting(preset: LightingPreset): void {
     this.save.settings.lighting = preset;
     this.lighting.applyPreset(preset);
-    this.playerVehicleRig.setNightLights(this.lighting.getNightFactor());
+    const night = this.lighting.getNightFactor();
+    this.playerVehicleRig.setNightLights(night);
+    this.overrideManager?.setNightIntensity(night);
   }
 
   public setQuality(preset: QualityPreset): void {
@@ -540,6 +587,7 @@ export class TgogoEngine {
         );
         this.vehiclePhysics.resetAt(safe.x, safe.z, lm.rotationY + Math.PI);
         this.syncVehicleMeshTransform();
+        this.tileStreamer?.prioritizeAt(safe.x, safe.z);
       }
     }
 
@@ -581,14 +629,22 @@ export class TgogoEngine {
       this.playerVehicleRig.riderPivot.visible = true;
     }
 
+    const spawnOffset = 5.5;
+    const targetX = lm.entrancePosition[0] - Math.sin(lm.rotationY) * spawnOffset;
+    const targetZ = lm.entrancePosition[1] - Math.cos(lm.rotationY) * spawnOffset;
     const safe = this.spatialGrid.resolveCircle(
-      lm.entrancePosition[0],
-      lm.entrancePosition[1],
+      targetX,
+      targetZ,
       this.vehiclePhysics.getRadius() + 0.5
     );
     this.vehiclePhysics.resetAt(safe.x, safe.z, lm.rotationY);
     this.syncVehicleMeshTransform();
-    this.camCurrentPos.set(safe.x - 8, 5, safe.z + 8);
+    this.tileStreamer?.prioritizeAt(safe.x, safe.z);
+    this.camCurrentPos.set(
+      safe.x - Math.sin(lm.rotationY) * 8.5,
+      4.8,
+      safe.z - Math.cos(lm.rotationY) * 8.5
+    );
     this.sound.playPortal();
     this.emitToast(`Téléportation : ${lm.name}`, lm.subtitle, 'cyan');
     this.emitHudNow();
@@ -686,11 +742,14 @@ export class TgogoEngine {
   }
 
   public getDebugStats(): EngineDebugStats {
+    const streamStats = this.tileStreamer?.getStats();
     return {
       fps: Math.round(this.smoothedFps),
       drawCalls: this.postFx.getLastSceneDrawCalls(),
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
+      loadedTiles: streamStats?.loadedTiles ?? 0,
+      streamedBuildings: streamStats?.streamedBuildings ?? this.mapData.buildings.length,
     };
   }
 
@@ -838,7 +897,9 @@ export class TgogoEngine {
     this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
     this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
+    this.tileStreamer?.update(92, -48);
     this.traffic.update(dt, 9999, 9999, preset);
+    this.pedestrians.update(dt, 92, -48);
     this.particles.update(dt, {
       playerX: 92,
       playerZ: -48,
@@ -956,7 +1017,9 @@ export class TgogoEngine {
     this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
     this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
+    this.tileStreamer?.update(px, pz);
     this.traffic.update(dt, px, pz, preset);
+    this.pedestrians.update(dt, px, pz);
     this.particles.update(dt, {
       playerX: px,
       playerZ: pz,
@@ -1255,6 +1318,7 @@ export class TgogoEngine {
       mode: this.mode,
       phase: this.phase,
       activeInterior: this.activeInterior,
+      isOnFoot: this.isOnFootOutdoor,
       speedKmh: this.isOnFootOutdoor || this.activeInterior ? 0 : Math.round(this.vehiclePhysics.speedKmh),
       rpmNormalized: this.isOnFootOutdoor || this.activeInterior ? 0 : this.vehiclePhysics.rpmNormalized,
       nitroNormalized: this.vehiclePhysics.nitroNormalized,
@@ -1306,6 +1370,8 @@ export class TgogoEngine {
     this.postFx.dispose();
     this.playerVehicleRig.dispose();
     this.outdoorFootRig.dispose();
+    this.tileStreamer?.dispose();
+    this.overrideManager?.dispose();
     this.outdoorRegistry.disposeAll();
     this.textures.dispose();
     this.renderer.dispose();

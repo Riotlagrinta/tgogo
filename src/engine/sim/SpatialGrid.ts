@@ -1,11 +1,22 @@
-import type { MapBounds, MapData, MapDistrict, Vec2Tuple } from '../../shared/types';
+import type {
+  CompactOvertureBuilding,
+  MapBounds,
+  MapData,
+  MapDistrict,
+  Vec2Tuple,
+} from '../../shared/types';
 import { sampleCoastlineZ } from '../world/CityBuilder';
 import type { StaticCircleCollider } from '../world/LandmarksBuilder';
 
 const CELL_SIZE = 40;
 
+export interface SpatialGridOptions {
+  readonly skipCoreBuildings?: boolean;
+}
+
 interface IndexedPolygon {
   readonly id: string;
+  readonly tileKey?: string;
   readonly points: readonly Vec2Tuple[];
   readonly minX: number;
   readonly maxX: number;
@@ -83,51 +94,52 @@ export class SpatialGrid {
   private readonly coastline: readonly Vec2Tuple[];
   private readonly districts: readonly MapDistrict[];
   private readonly polyCells = new Map<string, IndexedPolygon[]>();
+  private readonly tileCellKeys = new Map<string, Set<string>>();
   private readonly circleCells = new Map<string, StaticCircleCollider[]>();
+  private readonly circleCellKeys = new Map<string, Set<string>>();
   private readonly streetCells = new Map<string, StreetSegment[]>();
   private readonly seenIds = new Set<string>();
 
-  constructor(mapData: MapData, staticCircles: readonly StaticCircleCollider[]) {
+  constructor(
+    mapData: MapData,
+    staticCircles: readonly StaticCircleCollider[],
+    options?: SpatialGridOptions
+  ) {
     this.bounds = mapData.bounds;
     this.coastline = mapData.coastline;
     this.districts = mapData.districts;
 
-    // 1. Indexe tous les bâtiments OSM dans la grille 40×40m
-    for (const b of mapData.buildings) {
-      if (b.footprint.length < 3) {
-        continue;
+    // 1. Indexe tous les bâtiments OSM dans la grille 40×40m (sauf si délégué au TileStreamingManager)
+    if (!options?.skipCoreBuildings) {
+      for (const b of mapData.buildings) {
+        if (b.footprint.length < 3) {
+          continue;
+        }
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const p of b.footprint) {
+          if (p[0] < minX) minX = p[0];
+          if (p[0] > maxX) maxX = p[0];
+          if (p[1] < minZ) minZ = p[1];
+          if (p[1] > maxZ) maxZ = p[1];
+        }
+        const indexed: IndexedPolygon = {
+          id: b.id,
+          points: b.footprint,
+          minX,
+          maxX,
+          minZ,
+          maxZ,
+        };
+        this.insertAabb(this.polyCells, indexed, minX, maxX, minZ, maxZ);
       }
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (const p of b.footprint) {
-        if (p[0] < minX) minX = p[0];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] < minZ) minZ = p[1];
-        if (p[1] > maxZ) maxZ = p[1];
-      }
-      const indexed: IndexedPolygon = {
-        id: b.id,
-        points: b.footprint,
-        minX,
-        maxX,
-        minZ,
-        maxZ,
-      };
-      this.insertAabb(this.polyCells, indexed, minX, maxX, minZ, maxZ);
     }
 
     // 2. Indexe les colliders circulaires des monuments & lieux cultes
     for (const c of staticCircles) {
-      this.insertAabb(
-        this.circleCells,
-        c,
-        c.x - c.radius,
-        c.x + c.radius,
-        c.z - c.radius,
-        c.z + c.radius
-      );
+      this.addStaticCircle(c);
     }
 
     // 3. Indexe les segments de routes nommées (lookup HUD rapide < 0.02 ms)
@@ -157,6 +169,150 @@ export class SpatialGrid {
     }
   }
 
+  /**
+   * Ajoute dynamiquement les bâtiments d'une tuile Overture dans la grille spatiale.
+   * Idempotent : remplace proprement les entrées précédentes si `tileKey` existait déjà.
+   */
+  public addTileBuildings(
+    tileKey: string,
+    buildings: readonly CompactOvertureBuilding[]
+  ): void {
+    if (this.tileCellKeys.has(tileKey)) {
+      this.removeTileBuildings(tileKey);
+    }
+
+    const touchedCells = new Set<string>();
+    for (let idx = 0; idx < buildings.length; idx += 1) {
+      const b = buildings[idx];
+      if (!b) {
+        continue;
+      }
+      const pairCount = Math.floor(b.fp.length / 2);
+      if (pairCount < 3) {
+        continue;
+      }
+      const points: Vec2Tuple[] = [];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+
+      for (let i = 0; i < pairCount * 2; i += 2) {
+        const x = b.fp[i];
+        const z = b.fp[i + 1];
+        if (x === undefined || z === undefined) {
+          continue;
+        }
+        points.push([x, z]);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+
+      if (points.length < 3) {
+        continue;
+      }
+
+      const indexed: IndexedPolygon = {
+        id: b.id ?? `${tileKey}_${idx}`,
+        tileKey,
+        points,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+      };
+      this.insertAabb(this.polyCells, indexed, minX, maxX, minZ, maxZ, touchedCells);
+    }
+
+    if (touchedCells.size > 0) {
+      this.tileCellKeys.set(tileKey, touchedCells);
+    }
+  }
+
+  /**
+   * Retire en O(nb_cellules_tuile) tous les bâtiments liés à une tuile évincée.
+   */
+  public removeTileBuildings(tileKey: string): void {
+    const keys = this.tileCellKeys.get(tileKey);
+    if (!keys) {
+      return;
+    }
+    for (const cellKey of keys) {
+      const bucket = this.polyCells.get(cellKey);
+      if (!bucket) {
+        continue;
+      }
+      let writeIdx = 0;
+      for (let i = 0; i < bucket.length; i += 1) {
+        const item = bucket[i];
+        if (item && item.tileKey !== tileKey) {
+          bucket[writeIdx] = item;
+          writeIdx += 1;
+        }
+      }
+      if (writeIdx === 0) {
+        this.polyCells.delete(cellKey);
+      } else {
+        bucket.length = writeIdx;
+      }
+    }
+    this.tileCellKeys.delete(tileKey);
+  }
+
+  /**
+   * Ajoute (ou remplace) un collider circulaire statique (monument ou bâtiment override GLB).
+   */
+  public addStaticCircle(collider: StaticCircleCollider): void {
+    if (this.circleCellKeys.has(collider.id)) {
+      this.removeStaticCircle(collider.id);
+    }
+    const touchedCells = new Set<string>();
+    this.insertAabb(
+      this.circleCells,
+      collider,
+      collider.x - collider.radius,
+      collider.x + collider.radius,
+      collider.z - collider.radius,
+      collider.z + collider.radius,
+      touchedCells
+    );
+    if (touchedCells.size > 0) {
+      this.circleCellKeys.set(collider.id, touchedCells);
+    }
+  }
+
+  /**
+   * Supprime un collider circulaire statique par son identifiant en O(nb_cellules).
+   */
+  public removeStaticCircle(id: string): void {
+    const keys = this.circleCellKeys.get(id);
+    if (!keys) {
+      return;
+    }
+    for (const cellKey of keys) {
+      const bucket = this.circleCells.get(cellKey);
+      if (!bucket) {
+        continue;
+      }
+      let writeIdx = 0;
+      for (let i = 0; i < bucket.length; i += 1) {
+        const item = bucket[i];
+        if (item && item.id !== id) {
+          bucket[writeIdx] = item;
+          writeIdx += 1;
+        }
+      }
+      if (writeIdx === 0) {
+        this.circleCells.delete(cellKey);
+      } else {
+        bucket.length = writeIdx;
+      }
+    }
+    this.circleCellKeys.delete(id);
+  }
+
   private cellKey(cx: number, cz: number): string {
     return `${cx},${cz}`;
   }
@@ -167,7 +323,8 @@ export class SpatialGrid {
     minX: number,
     maxX: number,
     minZ: number,
-    maxZ: number
+    maxZ: number,
+    recordKeys?: Set<string>
   ): void {
     const cx0 = Math.floor(minX / CELL_SIZE);
     const cx1 = Math.floor(maxX / CELL_SIZE);
@@ -182,6 +339,7 @@ export class SpatialGrid {
           map.set(key, bucket);
         }
         bucket.push(item);
+        recordKeys?.add(key);
       }
     }
   }

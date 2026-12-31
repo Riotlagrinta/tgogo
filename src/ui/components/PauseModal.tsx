@@ -105,6 +105,11 @@ export function PauseModal({
               <span>Retour au menu</span>
             </button>
           </div>
+
+          <p className="border-t border-white/10 pt-3 text-center text-[10px] leading-relaxed text-slate-400">
+            © OpenStreetMap contributors • Overture Maps Foundation • Textures Poly Haven (CC0) •
+            Satellite Esri
+          </p>
         </div>
       </div>
     </div>

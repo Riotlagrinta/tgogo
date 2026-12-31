@@ -3,13 +3,19 @@ import type { LightingPreset, MapData, MapRoadGraphNode } from '../../shared/typ
 import type { DisposableRegistry } from '../DisposableRegistry';
 import type { LightingController } from '../world/LightingController';
 import type { ProceduralTextures } from '../world/ProceduralTextures';
+import { loadTrafficVehicleGeometries } from '../world/VehicleFactory';
 
-const TRAFFIC_CAR_COUNT = 18;
+const TRAFFIC_TAXI_COUNT = 12;
+const TRAFFIC_PRADO_COUNT = 6;
+const TRAFFIC_CAR_COUNT = TRAFFIC_TAXI_COUNT + TRAFFIC_PRADO_COUNT;
 const TRAFFIC_MOTO_COUNT = 10;
 const TOTAL_TRAFFIC_COUNT = TRAFFIC_CAR_COUNT + TRAFFIC_MOTO_COUNT;
 
+type TrafficVehicleKind = 'taxi' | 'prado' | 'moto';
+
 interface TrafficAgent {
   readonly index: number;
+  readonly kind: TrafficVehicleKind;
   readonly isMoto: boolean;
   readonly radius: number;
   fromNodeId: number;
@@ -38,7 +44,7 @@ export interface NearMissResult {
   readonly bonusFcfa: number;
 }
 
-const CAR_PALETTE = [
+const TAXI_PALETTE = [
   0xfacc15, // Taxi Lomé jaune
   0xfacc15, // Taxi Lomé jaune
   0xfacc15, // Taxi Lomé jaune
@@ -46,16 +52,40 @@ const CAR_PALETTE = [
   0x94a3b8, // Gris métallisé
   0x1d4ed8, // Bleu
   0xdc2626, // Rouge
-  0x15803d, // Vert
+];
+
+const PRADO_PALETTE = [
+  0xf8fafc, // Blanc perle VIP
+  0x1e293b, // Noir obsidienne
+  0x64748b, // Gris titane
+  0x15803d, // Vert foncé
   0x334155, // Anthracite
+  0xd97706, // Champagne/sable
 ];
 
 const MOTO_PALETTE = [0xfacc15, 0xfacc15, 0xdc2626, 0x15803d, 0xea580c, 0x1e293b];
 
+function paintUniformVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+  const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
+  if (nonIndexed !== geo) {
+    geo.dispose();
+  }
+  const pos = nonIndexed.getAttribute('position');
+  const col = new THREE.Color(hex);
+  const arr = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    arr[i * 3] = col.r;
+    arr[i * 3 + 1] = col.g;
+    arr[i * 3 + 2] = col.b;
+  }
+  nonIndexed.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return nonIndexed;
+}
+
 /**
- * Système de trafic urbain IA : 28 véhicules (18 voitures/taxis + 10 motos Zem)
+ * Système de trafic urbain IA : 28 véhicules (12 taxis + 6 SUV Prado + 10 motos Zem)
  * circulant sur le vrai graphe routier OSM (`mapData.roadGraph`) en InstancedMesh
- * (4 draw calls au total pour les 28 véhicules + halos de phares nocturnes).
+ * (6 draw calls véhicules max, enrichis progressivement par `taxi.glb`, `prado.glb` et `zem125.glb`).
  */
 export class TrafficSystem {
   public readonly group = new THREE.Group();
@@ -64,13 +94,17 @@ export class TrafficSystem {
   private readonly validNodes: MapRoadGraphNode[] = [];
   private readonly agents: TrafficAgent[] = [];
 
-  private readonly carBodyInst: THREE.InstancedMesh;
-  private readonly carCabinInst: THREE.InstancedMesh;
-  private readonly motoInst: THREE.InstancedMesh;
+  private readonly taxiBodyInst: THREE.InstancedMesh;
+  private readonly taxiDetailInst: THREE.InstancedMesh;
+  private readonly pradoBodyInst: THREE.InstancedMesh;
+  private readonly pradoDetailInst: THREE.InstancedMesh;
+  private readonly motoBodyInst: THREE.InstancedMesh;
+  private readonly motoDetailInst: THREE.InstancedMesh;
   private readonly headlightHaloInst: THREE.InstancedMesh;
   private readonly contactShadowInst: THREE.InstancedMesh;
 
   private readonly dummy = new THREE.Object3D();
+  private disposed = false;
 
   constructor(
     mapData: MapData,
@@ -79,6 +113,9 @@ export class TrafficSystem {
     registry: DisposableRegistry
   ) {
     this.group.name = 'LomeTraffic';
+    registry.trackCallback(() => {
+      this.disposed = true;
+    });
 
     for (const node of mapData.roadGraph.nodes) {
       this.nodesById.set(node.id, node);
@@ -87,47 +124,63 @@ export class TrafficSystem {
       }
     }
 
-    // 1. InstancedMesh carrosseries voitures/taxis (reflets HDRI clairs)
-    const carBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(1.78, 0.72, 4.1));
-    carBodyGeo.translate(0, 0.62, 0);
-    const carBodyMat = registry.trackMaterial(
+    const bodyMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
         roughness: 0.28,
-        metalness: 0.32,
+        metalness: 0.34,
         envMapIntensity: 1.25,
       })
     );
-    this.carBodyInst = new THREE.InstancedMesh(carBodyGeo, carBodyMat, TRAFFIC_CAR_COUNT);
-    this.carBodyInst.castShadow = true;
-    this.carBodyInst.frustumCulled = false;
-
-    // 2. InstancedMesh cabines vitrées voitures
-    const carCabinGeo = registry.trackGeometry(new THREE.BoxGeometry(1.52, 0.54, 2.15));
-    carCabinGeo.translate(0, 1.24, -0.2);
-    const carCabinMat = registry.trackMaterial(
+    const detailMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x162235,
-        roughness: 0.12,
-        metalness: 0.72,
-        envMapIntensity: 1.4,
+        vertexColors: true,
+        roughness: 0.38,
+        metalness: 0.42,
+        envMapIntensity: 1.2,
       })
     );
-    this.carCabinInst = new THREE.InstancedMesh(carCabinGeo, carCabinMat, TRAFFIC_CAR_COUNT);
-    this.carCabinInst.frustumCulled = false;
 
-    // 3. InstancedMesh motos Zem IA
-    const motoGeo = registry.trackGeometry(new THREE.BoxGeometry(0.68, 1.12, 1.95));
-    motoGeo.translate(0, 0.74, 0);
-    const motoMat = registry.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        roughness: 0.34,
-        metalness: 0.28,
-        envMapIntensity: 1.15,
-      })
+    // 1. Taxis / berlines (12 instances — 2 DC : carrosserie + détails)
+    const taxiBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(1.76, 0.7, 4.05));
+    taxiBodyGeo.translate(0, 0.62, 0);
+    this.taxiBodyInst = new THREE.InstancedMesh(taxiBodyGeo, bodyMat, TRAFFIC_TAXI_COUNT);
+    this.taxiBodyInst.castShadow = true;
+    this.taxiBodyInst.frustumCulled = false;
+
+    const taxiDetailGeo = registry.trackGeometry(
+      paintUniformVertexColor(new THREE.BoxGeometry(1.5, 0.52, 2.1), 0x162235)
     );
-    this.motoInst = new THREE.InstancedMesh(motoGeo, motoMat, TRAFFIC_MOTO_COUNT);
-    this.motoInst.castShadow = true;
-    this.motoInst.frustumCulled = false;
+    taxiDetailGeo.translate(0, 1.22, -0.2);
+    this.taxiDetailInst = new THREE.InstancedMesh(taxiDetailGeo, detailMat, TRAFFIC_TAXI_COUNT);
+    this.taxiDetailInst.frustumCulled = false;
+
+    // 2. Prado / 4x4 VIP (6 instances — 2 DC : carrosserie + détails)
+    const pradoBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(1.94, 0.84, 4.55));
+    pradoBodyGeo.translate(0, 0.78, 0);
+    this.pradoBodyInst = new THREE.InstancedMesh(pradoBodyGeo, bodyMat, TRAFFIC_PRADO_COUNT);
+    this.pradoBodyInst.castShadow = true;
+    this.pradoBodyInst.frustumCulled = false;
+
+    const pradoDetailGeo = registry.trackGeometry(
+      paintUniformVertexColor(new THREE.BoxGeometry(1.7, 0.64, 2.75), 0x162235)
+    );
+    pradoDetailGeo.translate(0, 1.5, -0.32);
+    this.pradoDetailInst = new THREE.InstancedMesh(pradoDetailGeo, detailMat, TRAFFIC_PRADO_COUNT);
+    this.pradoDetailInst.frustumCulled = false;
+
+    // 3. Motos Zem IA (10 instances — 2 DC : carrosserie + détails)
+    const motoBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(0.58, 0.72, 1.85));
+    motoBodyGeo.translate(0, 0.72, 0);
+    this.motoBodyInst = new THREE.InstancedMesh(motoBodyGeo, bodyMat, TRAFFIC_MOTO_COUNT);
+    this.motoBodyInst.castShadow = true;
+    this.motoBodyInst.frustumCulled = false;
+
+    const motoDetailGeo = registry.trackGeometry(
+      paintUniformVertexColor(new THREE.BoxGeometry(0.42, 0.42, 1.75), 0x1e2430)
+    );
+    motoDetailGeo.translate(0, 0.32, 0);
+    this.motoDetailInst = new THREE.InstancedMesh(motoDetailGeo, detailMat, TRAFFIC_MOTO_COUNT);
+    this.motoDetailInst.frustumCulled = false;
 
     // 4. Halos phares nocturnes pour tout le trafic (1 draw call)
     const haloGeo = registry.trackGeometry(new THREE.PlaneGeometry(3.2, 3.2));
@@ -162,15 +215,44 @@ export class TrafficSystem {
     this.contactShadowInst.renderOrder = 1;
 
     this.group.add(
-      this.carBodyInst,
-      this.carCabinInst,
-      this.motoInst,
+      this.taxiBodyInst,
+      this.taxiDetailInst,
+      this.pradoBodyInst,
+      this.pradoDetailInst,
+      this.motoBodyInst,
+      this.motoDetailInst,
       this.headlightHaloInst,
       this.contactShadowInst
     );
 
-    // Initialisation des 28 agents sur les routes de Lomé
+    // Initialisation immédiate des 28 agents sur les routes de Lomé
     this.spawnAgents();
+
+    // Enrichissement progressif non-bloquant avec les vrais modèles GLB Blender (semelles y = 0, +Z avant)
+    this.upgradeModelPair('/models/taxi.glb', this.taxiBodyInst, this.taxiDetailInst, registry);
+    this.upgradeModelPair('/models/prado.glb', this.pradoBodyInst, this.pradoDetailInst, registry);
+    this.upgradeModelPair('/models/zem125.glb', this.motoBodyInst, this.motoDetailInst, registry);
+  }
+
+  private upgradeModelPair(
+    url: string,
+    bodyInst: THREE.InstancedMesh,
+    detailInst: THREE.InstancedMesh,
+    registry: DisposableRegistry
+  ): void {
+    void loadTrafficVehicleGeometries(url).then((geos) => {
+      if (!geos || this.disposed) {
+        return;
+      }
+      if (geos.bodyGeo) {
+        const nextBody = registry.trackGeometry(geos.bodyGeo.clone());
+        bodyInst.geometry = nextBody;
+      }
+      if (geos.detailGeo) {
+        const nextDetail = registry.trackGeometry(geos.detailGeo.clone());
+        detailInst.geometry = nextDetail;
+      }
+    });
   }
 
   private spawnAgents(): void {
@@ -180,7 +262,9 @@ export class TrafficSystem {
 
     const tmpColor = new THREE.Color();
     for (let i = 0; i < TOTAL_TRAFFIC_COUNT; i += 1) {
-      const isMoto = i >= TRAFFIC_CAR_COUNT;
+      const kind: TrafficVehicleKind =
+        i < TRAFFIC_TAXI_COUNT ? 'taxi' : i < TRAFFIC_CAR_COUNT ? 'prado' : 'moto';
+      const isMoto = kind === 'moto';
       const startNode = this.validNodes[(i * 41) % this.validNodes.length];
       if (!startNode) {
         continue;
@@ -192,8 +276,9 @@ export class TrafficSystem {
 
       const agent: TrafficAgent = {
         index: i,
+        kind,
         isMoto,
-        radius: isMoto ? 0.85 : 1.55,
+        radius: isMoto ? 0.85 : kind === 'prado' ? 1.65 : 1.5,
         fromNodeId: startNode.id,
         toNodeId: nextNode.id,
         progress: (i * 0.17) % 1,
@@ -208,23 +293,31 @@ export class TrafficSystem {
       };
       this.agents.push(agent);
 
-      if (!isMoto) {
-        const hex = CAR_PALETTE[i % CAR_PALETTE.length] ?? 0xfacc15;
+      if (kind === 'taxi') {
+        const hex = TAXI_PALETTE[i % TAXI_PALETTE.length] ?? 0xfacc15;
         tmpColor.setHex(hex);
-        this.carBodyInst.setColorAt(i, tmpColor);
+        this.taxiBodyInst.setColorAt(i, tmpColor);
+      } else if (kind === 'prado') {
+        const pradoIdx = i - TRAFFIC_TAXI_COUNT;
+        const hex = PRADO_PALETTE[pradoIdx % PRADO_PALETTE.length] ?? 0xf8fafc;
+        tmpColor.setHex(hex);
+        this.pradoBodyInst.setColorAt(pradoIdx, tmpColor);
       } else {
         const motoIdx = i - TRAFFIC_CAR_COUNT;
         const hex = MOTO_PALETTE[motoIdx % MOTO_PALETTE.length] ?? 0xfacc15;
         tmpColor.setHex(hex);
-        this.motoInst.setColorAt(motoIdx, tmpColor);
+        this.motoBodyInst.setColorAt(motoIdx, tmpColor);
       }
     }
 
-    if (this.carBodyInst.instanceColor) {
-      this.carBodyInst.instanceColor.needsUpdate = true;
+    if (this.taxiBodyInst.instanceColor) {
+      this.taxiBodyInst.instanceColor.needsUpdate = true;
     }
-    if (this.motoInst.instanceColor) {
-      this.motoInst.instanceColor.needsUpdate = true;
+    if (this.pradoBodyInst.instanceColor) {
+      this.pradoBodyInst.instanceColor.needsUpdate = true;
+    }
+    if (this.motoBodyInst.instanceColor) {
+      this.motoBodyInst.instanceColor.needsUpdate = true;
     }
   }
 
@@ -249,7 +342,8 @@ export class TrafficSystem {
     _lighting: LightingPreset
   ): void {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    let carIdx = 0;
+    let taxiIdx = 0;
+    let pradoIdx = 0;
     let motoIdx = 0;
 
     for (let i = 0; i < this.agents.length; i += 1) {
@@ -315,19 +409,28 @@ export class TrafficSystem {
       this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
 
-      if (!a.isMoto && carIdx < TRAFFIC_CAR_COUNT) {
-        this.carBodyInst.setMatrixAt(carIdx, this.dummy.matrix);
-        this.carCabinInst.setMatrixAt(carIdx, this.dummy.matrix);
-        carIdx += 1;
-      } else if (a.isMoto && motoIdx < TRAFFIC_MOTO_COUNT) {
-        this.motoInst.setMatrixAt(motoIdx, this.dummy.matrix);
+      if (a.kind === 'taxi' && taxiIdx < TRAFFIC_TAXI_COUNT) {
+        this.taxiBodyInst.setMatrixAt(taxiIdx, this.dummy.matrix);
+        this.taxiDetailInst.setMatrixAt(taxiIdx, this.dummy.matrix);
+        taxiIdx += 1;
+      } else if (a.kind === 'prado' && pradoIdx < TRAFFIC_PRADO_COUNT) {
+        this.pradoBodyInst.setMatrixAt(pradoIdx, this.dummy.matrix);
+        this.pradoDetailInst.setMatrixAt(pradoIdx, this.dummy.matrix);
+        pradoIdx += 1;
+      } else if (a.kind === 'moto' && motoIdx < TRAFFIC_MOTO_COUNT) {
+        this.motoBodyInst.setMatrixAt(motoIdx, this.dummy.matrix);
+        this.motoDetailInst.setMatrixAt(motoIdx, this.dummy.matrix);
         motoIdx += 1;
       }
 
       // Ombre de contact AO ancrant le véhicule IA sur le bitume
       this.dummy.position.set(a.x, 0.08, a.z);
       this.dummy.rotation.set(0, a.headingRad, 0);
-      this.dummy.scale.set(a.isMoto ? 1.35 : 2.55, 1, a.isMoto ? 2.5 : 4.95);
+      this.dummy.scale.set(
+        a.isMoto ? 1.35 : a.kind === 'prado' ? 2.75 : 2.48,
+        1,
+        a.isMoto ? 2.45 : a.kind === 'prado' ? 5.3 : 4.85
+      );
       this.dummy.updateMatrix();
       this.contactShadowInst.setMatrixAt(i, this.dummy.matrix);
 
@@ -344,9 +447,12 @@ export class TrafficSystem {
       this.headlightHaloInst.setMatrixAt(i, this.dummy.matrix);
     }
 
-    this.carBodyInst.instanceMatrix.needsUpdate = true;
-    this.carCabinInst.instanceMatrix.needsUpdate = true;
-    this.motoInst.instanceMatrix.needsUpdate = true;
+    this.taxiBodyInst.instanceMatrix.needsUpdate = true;
+    this.taxiDetailInst.instanceMatrix.needsUpdate = true;
+    this.pradoBodyInst.instanceMatrix.needsUpdate = true;
+    this.pradoDetailInst.instanceMatrix.needsUpdate = true;
+    this.motoBodyInst.instanceMatrix.needsUpdate = true;
+    this.motoDetailInst.instanceMatrix.needsUpdate = true;
     this.headlightHaloInst.instanceMatrix.needsUpdate = true;
     this.contactShadowInst.instanceMatrix.needsUpdate = true;
   }

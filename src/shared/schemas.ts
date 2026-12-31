@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import type {
+  BuildingOverrideEntry,
+  BuildingOverridesFile,
+  BuildingTileFile,
+  CompactOvertureBuilding,
   LeaderboardSubmission,
   MapData,
+  MapTileMeta,
+  MapTilesManifest,
   PlayerSave,
   VehicleUpgradeLevels,
 } from './types';
@@ -20,6 +26,16 @@ export const BuildingKindSchema = z.enum([
   'landmark',
   'market',
 ]);
+
+export const BuildingCategorySchema = z.enum([
+  'house_tin',
+  'compound',
+  'shop_mid',
+  'tower',
+  'institution',
+]);
+
+export const RoofTypeSchema = z.enum(['gable', 'hip', 'flat']);
 
 export const VehicleIdSchema = z.enum(['zem125', 'dr160', 'trail150', 'taxi', 'prado']);
 
@@ -135,6 +151,71 @@ export const MapRoadGraphSchema = z.object({
   edges: z.array(MapRoadGraphEdgeSchema).min(1),
 });
 
+export const MapTileMetaSchema: z.ZodType<MapTileMeta> = z.object({
+  row: z.number().int().nonnegative(),
+  col: z.number().int().nonnegative(),
+  file: z.string().min(1).optional(),
+  count: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+});
+
+export const MapTilesManifestSchema: z.ZodType<MapTilesManifest> = z.object({
+  version: z.literal(1),
+  source: z.literal('overture'),
+  release: z.string().min(1),
+  cols: z.number().int().min(1).max(32),
+  rows: z.number().int().min(1).max(32),
+  baseUrl: z.string().min(1),
+  overridesUrl: z.string().min(1),
+  totalBuildings: z.number().int().nonnegative(),
+  tiles: z.array(MapTileMetaSchema),
+});
+
+export const CompactOvertureBuildingSchema: z.ZodType<CompactOvertureBuilding> = z.object({
+  id: z.string().min(1).optional(),
+  fp: z
+    .array(z.number().finite())
+    .min(6)
+    .refine((arr) => arr.length % 2 === 0, {
+      message: 'Le tableau fp doit contenir un nombre pair de coordonnées [x, z, ...]',
+    }),
+  c: Vec2TupleSchema.optional(),
+  h: z.number().positive().max(250),
+  cat: BuildingCategorySchema,
+  rt: RoofTypeSchema,
+  wc: z.string().regex(HEX_COLOR_REGEX),
+  rc: z.string().regex(HEX_COLOR_REGEX),
+  cw: z.literal(1).optional(),
+  n: z.string().min(1).optional(),
+});
+
+export const BuildingTileFileSchema: z.ZodType<BuildingTileFile> = z.object({
+  v: z.literal(1),
+  row: z.number().int().nonnegative(),
+  col: z.number().int().nonnegative(),
+  b: z.array(CompactOvertureBuildingSchema),
+});
+
+export const BuildingOverrideEntrySchema: z.ZodType<BuildingOverrideEntry> = z.object({
+  overtureId: z.string().min(1),
+  label: z.string().min(1),
+  modelUrl: z.string().min(1).nullable(),
+  position: Vec2TupleSchema,
+  lat: z.number().min(-90).max(90),
+  lon: z.number().min(-180).max(180),
+  offsetY: z.number().finite(),
+  rotationY: z.number().finite(),
+  scale: z.number().positive().max(100),
+  footprintRadius: z.number().positive().max(500),
+  colliderRadius: z.number().positive().max(500).optional(),
+  allowNearMonument: z.boolean().optional(),
+});
+
+export const BuildingOverridesFileSchema: z.ZodType<BuildingOverridesFile> = z.object({
+  version: z.literal(1),
+  overrides: z.array(BuildingOverrideEntrySchema),
+});
+
 export const MapDataSchema: z.ZodType<MapData> = z.object({
   version: z.literal(1),
   source: z.enum(['osm', 'fallback']),
@@ -157,6 +238,7 @@ export const MapDataSchema: z.ZodType<MapData> = z.object({
   landmarks: z.array(MapLandmarkSchema).length(4),
   monuments: z.array(MapMonumentSchema).min(2),
   roadGraph: MapRoadGraphSchema,
+  tilesManifest: MapTilesManifestSchema.optional(),
   stats: z.object({
     roadCount: z.number().int().nonnegative(),
     buildingCount: z.number().int().nonnegative(),

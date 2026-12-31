@@ -433,6 +433,11 @@ export class CityBuilder {
   private oceanHandle: OceanShaderHandle | null = null;
   private streetConeMat: THREE.ShaderMaterial | null = null;
   private streetBulbMat: THREE.MeshStandardMaterial | null = null;
+  private readonly clonedTexturePairs: Array<{
+    readonly clone: THREE.Texture;
+    readonly source: THREE.Texture;
+  }> = [];
+  private readonly refreshableMaterials: THREE.MeshStandardMaterial[] = [];
 
   constructor(
     mapData: MapData,
@@ -445,8 +450,43 @@ export class CityBuilder {
     this.buildTerrainBeachAndOcean(mapData, textures, registry);
     this.buildParks(mapData, textures, registry);
     this.buildRoads(mapData, textures, registry);
-    this.buildChunkedBuildings(mapData, textures, lighting, registry);
+    this.buildLomeCurbsAndSidewalks(mapData, textures, registry);
+    if (!mapData.tilesManifest) {
+      this.buildChunkedBuildings(mapData, textures, lighting, registry);
+    }
     this.buildLomeProps(mapData, textures, lighting, registry);
+  }
+
+  /**
+   * Synchronise les clones de textures répétées (sol latérite, herbe parcs) et marque
+   * les matériaux urbains à rafraîchir après l'hydratation PBR Poly Haven (`hydratePhotoPbr`).
+   */
+  public refreshTextures(): void {
+    for (const pair of this.clonedTexturePairs) {
+      if (pair.clone.image !== pair.source.image) {
+        pair.clone.image = pair.source.image;
+      }
+      pair.clone.needsUpdate = true;
+    }
+    for (const mat of this.refreshableMaterials) {
+      mat.needsUpdate = true;
+    }
+  }
+
+  private cloneRepeatedTexture(
+    source: THREE.Texture,
+    repeatX: number,
+    repeatY: number,
+    registry: DisposableRegistry
+  ): THREE.Texture {
+    const cloned = source.clone();
+    cloned.repeat.set(repeatX, repeatY);
+    cloned.wrapS = THREE.RepeatWrapping;
+    cloned.wrapT = THREE.RepeatWrapping;
+    cloned.needsUpdate = true;
+    registry.trackTexture(cloned);
+    this.clonedTexturePairs.push({ clone: cloned, source });
+    return cloned;
   }
 
   private buildTerrainBeachAndOcean(
@@ -461,20 +501,9 @@ export class CityBuilder {
     const depth = b.maxZ - b.minZ + 1400;
 
     // 1. Sol urbain organique PBR (latérite + végétation tuilable sans effet damier)
-    const groundMap = textures.urbanGroundMap.clone();
-    groundMap.repeat.set(92, 92);
-    groundMap.needsUpdate = true;
-    registry.trackTexture(groundMap);
-
-    const groundNormal = textures.urbanGroundNormal.clone();
-    groundNormal.repeat.set(92, 92);
-    groundNormal.needsUpdate = true;
-    registry.trackTexture(groundNormal);
-
-    const groundRough = textures.urbanGroundRoughness.clone();
-    groundRough.repeat.set(92, 92);
-    groundRough.needsUpdate = true;
-    registry.trackTexture(groundRough);
+    const groundMap = this.cloneRepeatedTexture(textures.urbanGroundMap, 240, 220, registry);
+    const groundNormal = this.cloneRepeatedTexture(textures.urbanGroundNormal, 240, 220, registry);
+    const groundRough = this.cloneRepeatedTexture(textures.urbanGroundRoughness, 240, 220, registry);
 
     const groundGeo = registry.trackGeometry(new THREE.PlaneGeometry(width, depth));
     groundGeo.rotateX(-Math.PI / 2);
@@ -488,6 +517,7 @@ export class CityBuilder {
         metalness: 0.0,
       })
     );
+    this.refreshableMaterials.push(groundMat);
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.position.set(centerX, -0.02, centerZ);
     groundMesh.receiveShadow = true;
@@ -549,6 +579,7 @@ export class CityBuilder {
         metalness: 0.02,
       })
     );
+    this.refreshableMaterials.push(beachMat);
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
     beachMesh.receiveShadow = true;
     this.group.add(beachMesh);
@@ -628,13 +659,16 @@ export class CityBuilder {
     registry.trackGeometry(merged);
     const parkMat = registry.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x3b8e46,
-        normalMap: textures.urbanGroundNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.9,
+        map: textures.parkGrassDiffuse,
+        normalMap: textures.parkGrassNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: textures.parkGrassRoughness,
+        color: 0x86c77c,
+        roughness: 0.94,
         metalness: 0.0,
       })
     );
+    this.refreshableMaterials.push(parkMat);
     const parkMesh = new THREE.Mesh(merged, parkMat);
     parkMesh.receiveShadow = true;
     this.group.add(parkMesh);
@@ -733,11 +767,248 @@ export class CityBuilder {
           polygonOffsetUnits: -1,
         })
       );
+      this.refreshableMaterials.push(mat);
 
       const mesh = new THREE.Mesh(merged, mat);
       mesh.receiveShadow = true;
       mesh.name = `Roads_${cfg.kind}`;
       this.group.add(mesh);
+    }
+  }
+
+  /**
+   * Construit en 1 seul mesh fusionné les bordures rouge-blanc iconiques des avenues de Lomé
+   * (`#C82828` / `#F1F5F9` en vertexColors, 0.15 m de haut) + trottoirs pavés le long des axes
+   * `primary` et `secondary` (en retrait du bitume pour une lisibilité façon Ride 228).
+   */
+  private buildLomeCurbsAndSidewalks(
+    mapData: MapData,
+    textures: ProceduralTextures,
+    registry: DisposableRegistry
+  ): void {
+    const curbPos: number[] = [];
+    const curbNorm: number[] = [];
+    const curbUv: number[] = [];
+    const curbCol: number[] = [];
+
+    const walkPos: number[] = [];
+    const walkNorm: number[] = [];
+    const walkUv: number[] = [];
+
+    const redCol = new THREE.Color('#C82828');
+    const whiteCol = new THREE.Color('#F1F5F9');
+
+    const curbH = 0.15;
+    const curbW = 0.24;
+    const sidewalkW = 1.55;
+    const walkY = 0.125;
+    const stripeLen = 2.4;
+
+    const pushCurbVert = (
+      x: number,
+      y: number,
+      z: number,
+      nx: number,
+      ny: number,
+      nz: number,
+      u: number,
+      v: number,
+      col: THREE.Color
+    ): void => {
+      curbPos.push(x, y, z);
+      curbNorm.push(nx, ny, nz);
+      curbUv.push(u, v);
+      curbCol.push(col.r, col.g, col.b);
+    };
+
+    const pushWalkVert = (x: number, z: number, u: number, v: number): void => {
+      walkPos.push(x, walkY, z);
+      walkNorm.push(0, 1, 0);
+      walkUv.push(u, v);
+    };
+
+    for (const road of mapData.roads) {
+      if (road.kind !== 'primary' && road.kind !== 'secondary') {
+        continue;
+      }
+      const pts = road.points;
+      if (pts.length < 2) {
+        continue;
+      }
+      const halfW = Math.max(2.6, road.width * 0.5);
+      const curbInner = halfW + 0.08;
+      const curbOuter = curbInner + curbW;
+      const walkOuter = curbOuter + sidewalkW;
+
+      let stripeIdx = 0;
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (!a || !b) {
+          continue;
+        }
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 4.5) {
+          continue;
+        }
+        const tx = dx / segLen;
+        const tz = dz / segLen;
+        const nxBase = -tz;
+        const nzBase = tx;
+
+        const steps = Math.max(1, Math.min(28, Math.round(segLen / stripeLen)));
+        const stepLen = segLen / steps;
+
+        for (const side of [-1, 1] as const) {
+          const sx = nxBase * side;
+          const sz = nzBase * side;
+
+          // Trottoir pavé continu le long du segment
+          const wIn0x = a[0] + sx * curbOuter;
+          const wIn0z = a[1] + sz * curbOuter;
+          const wOut0x = a[0] + sx * walkOuter;
+          const wOut0z = a[1] + sz * walkOuter;
+          const wIn1x = b[0] + sx * curbOuter;
+          const wIn1z = b[1] + sz * curbOuter;
+          const wOut1x = b[0] + sx * walkOuter;
+          const wOut1z = b[1] + sz * walkOuter;
+
+          const uWalk = segLen / 3.2;
+          const vWalk = sidewalkW / 3.2;
+          if (side > 0) {
+            pushWalkVert(wIn0x, wIn0z, 0, 0);
+            pushWalkVert(wOut1x, wOut1z, uWalk, vWalk);
+            pushWalkVert(wOut0x, wOut0z, 0, vWalk);
+
+            pushWalkVert(wIn0x, wIn0z, 0, 0);
+            pushWalkVert(wIn1x, wIn1z, uWalk, 0);
+            pushWalkVert(wOut1x, wOut1z, uWalk, vWalk);
+          } else {
+            pushWalkVert(wIn0x, wIn0z, 0, 0);
+            pushWalkVert(wOut0x, wOut0z, 0, vWalk);
+            pushWalkVert(wOut1x, wOut1z, uWalk, vWalk);
+
+            pushWalkVert(wIn0x, wIn0z, 0, 0);
+            pushWalkVert(wOut1x, wOut1z, uWalk, vWalk);
+            pushWalkVert(wIn1x, wIn1z, uWalk, 0);
+          }
+
+          // Bordure alternée rouge #C82828 / blanc #F1F5F9 (dessus + face tournée vers la route)
+          for (let s = 0; s < steps; s += 1) {
+            const t0 = s * stepLen;
+            const t1 = (s + 1) * stepLen;
+            const col = (stripeIdx + s) % 2 === 0 ? redCol : whiteCol;
+
+            const p0x = a[0] + tx * t0;
+            const p0z = a[1] + tz * t0;
+            const p1x = a[0] + tx * t1;
+            const p1z = a[1] + tz * t1;
+
+            const in0x = p0x + sx * curbInner;
+            const in0z = p0z + sz * curbInner;
+            const out0x = p0x + sx * curbOuter;
+            const out0z = p0z + sz * curbOuter;
+            const in1x = p1x + sx * curbInner;
+            const in1z = p1z + sz * curbInner;
+            const out1x = p1x + sx * curbOuter;
+            const out1z = p1z + sz * curbOuter;
+
+            const u0 = t0 * 0.25;
+            const u1 = t1 * 0.25;
+
+            // Face supérieure de la bordure (normale +Y)
+            if (side > 0) {
+              pushCurbVert(in0x, curbH, in0z, 0, 1, 0, u0, 0, col);
+              pushCurbVert(out1x, curbH, out1z, 0, 1, 0, u1, 1, col);
+              pushCurbVert(out0x, curbH, out0z, 0, 1, 0, u0, 1, col);
+
+              pushCurbVert(in0x, curbH, in0z, 0, 1, 0, u0, 0, col);
+              pushCurbVert(in1x, curbH, in1z, 0, 1, 0, u1, 0, col);
+              pushCurbVert(out1x, curbH, out1z, 0, 1, 0, u1, 1, col);
+
+              // Face verticale côté chaussée (normale -sx, -sz)
+              pushCurbVert(in0x, 0.02, in0z, -sx, 0, -sz, u0, 0, col);
+              pushCurbVert(in1x, curbH, in1z, -sx, 0, -sz, u1, 1, col);
+              pushCurbVert(in1x, 0.02, in1z, -sx, 0, -sz, u1, 0, col);
+
+              pushCurbVert(in0x, 0.02, in0z, -sx, 0, -sz, u0, 0, col);
+              pushCurbVert(in0x, curbH, in0z, -sx, 0, -sz, u0, 1, col);
+              pushCurbVert(in1x, curbH, in1z, -sx, 0, -sz, u1, 1, col);
+            } else {
+              pushCurbVert(in0x, curbH, in0z, 0, 1, 0, u0, 0, col);
+              pushCurbVert(out0x, curbH, out0z, 0, 1, 0, u0, 1, col);
+              pushCurbVert(out1x, curbH, out1z, 0, 1, 0, u1, 1, col);
+
+              pushCurbVert(in0x, curbH, in0z, 0, 1, 0, u0, 0, col);
+              pushCurbVert(out1x, curbH, out1z, 0, 1, 0, u1, 1, col);
+              pushCurbVert(in1x, curbH, in1z, 0, 1, 0, u1, 0, col);
+
+              // Face verticale côté chaussée (normale -sx, -sz)
+              pushCurbVert(in0x, 0.02, in0z, -sx, 0, -sz, u0, 0, col);
+              pushCurbVert(in1x, 0.02, in1z, -sx, 0, -sz, u1, 0, col);
+              pushCurbVert(in1x, curbH, in1z, -sx, 0, -sz, u1, 1, col);
+
+              pushCurbVert(in0x, 0.02, in0z, -sx, 0, -sz, u0, 0, col);
+              pushCurbVert(in1x, curbH, in1z, -sx, 0, -sz, u1, 1, col);
+              pushCurbVert(in0x, curbH, in0z, -sx, 0, -sz, u0, 1, col);
+            }
+          }
+        }
+        stripeIdx += steps;
+      }
+    }
+
+    if (curbPos.length > 0) {
+      const curbGeo = registry.trackGeometry(new THREE.BufferGeometry());
+      curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPos, 3));
+      curbGeo.setAttribute('normal', new THREE.Float32BufferAttribute(curbNorm, 3));
+      curbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
+      curbGeo.setAttribute('color', new THREE.Float32BufferAttribute(curbCol, 3));
+      curbGeo.computeBoundingSphere();
+
+      const curbMat = registry.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          normalMap: textures.sidewalkNormal,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          roughness: 0.78,
+          metalness: 0.04,
+        })
+      );
+      this.refreshableMaterials.push(curbMat);
+      const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+      curbMesh.name = 'LomeRedWhiteCurbs';
+      curbMesh.receiveShadow = true;
+      this.group.add(curbMesh);
+    }
+
+    if (walkPos.length > 0) {
+      const walkGeo = registry.trackGeometry(new THREE.BufferGeometry());
+      walkGeo.setAttribute('position', new THREE.Float32BufferAttribute(walkPos, 3));
+      walkGeo.setAttribute('normal', new THREE.Float32BufferAttribute(walkNorm, 3));
+      walkGeo.setAttribute('uv', new THREE.Float32BufferAttribute(walkUv, 2));
+      walkGeo.computeBoundingSphere();
+
+      const walkMat = registry.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          map: textures.sidewalkDiffuse,
+          normalMap: textures.sidewalkNormal,
+          normalScale: new THREE.Vector2(0.65, 0.65),
+          roughnessMap: textures.sidewalkRoughness,
+          roughness: 0.92,
+          metalness: 0.02,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
+      );
+      this.refreshableMaterials.push(walkMat);
+      const walkMesh = new THREE.Mesh(walkGeo, walkMat);
+      walkMesh.name = 'LomeSidewalks';
+      walkMesh.receiveShadow = true;
+      this.group.add(walkMesh);
     }
   }
 
@@ -879,8 +1150,43 @@ export class CityBuilder {
       return false;
     };
 
+    // Helper : vérifie qu'un prop ne tombe pas sur la chaussée d'une route principale/secondaire
+    const majorRoadSegs: Array<{ ax: number; az: number; bx: number; bz: number; clearanceSq: number }> = [];
+    for (const road of mapData.roads) {
+      if (road.kind !== 'primary' && road.kind !== 'secondary') {
+        continue;
+      }
+      const clearance = road.width * 0.5 + 1.15;
+      const clearanceSq = clearance * clearance;
+      for (let i = 0; i < road.points.length - 1; i += 1) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        if (a && b) {
+          majorRoadSegs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1], clearanceSq });
+        }
+      }
+    }
+
+    const isOnMajorRoad = (px: number, pz: number): boolean => {
+      for (const s of majorRoadSegs) {
+        const abx = s.bx - s.ax;
+        const abz = s.bz - s.az;
+        const lenSq = abx * abx + abz * abz;
+        let t = 0;
+        if (lenSq > 1e-6) {
+          t = Math.max(0, Math.min(1, ((px - s.ax) * abx + (pz - s.az) * abz) / lenSq));
+        }
+        const dx = px - (s.ax + abx * t);
+        const dz = pz - (s.az + abz * t);
+        if (dx * dx + dz * dz < s.clearanceSq) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     let avenueTreeCount = 0;
-    const maxAvenueTrees = 165;
+    const maxAvenueTrees = 210;
     for (const road of mapData.roads) {
       if (road.kind !== 'primary' && road.kind !== 'secondary') {
         continue;
@@ -903,7 +1209,7 @@ export class CityBuilder {
           continue;
         }
         distAcc += segLen;
-        if (distAcc >= 48) {
+        if (distAcc >= 42) {
           distAcc = 0;
           const mx = (a[0] + b[0]) * 0.5;
           const mz = (a[1] + b[1]) * 0.5;
@@ -912,15 +1218,57 @@ export class CityBuilder {
           const side = avenueTreeCount % 2 === 0 ? 1 : -1;
           const tx = mx + nx * sidewalkOffset * side;
           const tz = mz + nz * sidewalkOffset * side;
-          if (!isNearProtectedLandmark(tx, tz)) {
+          if (!isNearProtectedLandmark(tx, tz) && !isOnMajorRoad(tx, tz)) {
             palmCoords.push({
               x: tx,
               z: tz,
-              scale: 0.8 + (avenueTreeCount % 4) * 0.08,
+              scale: 0.84 + (avenueTreeCount % 4) * 0.08,
               rotY: (avenueTreeCount * 1.13) % (Math.PI * 2),
             });
             avenueTreeCount += 1;
           }
+        }
+      }
+    }
+
+    // Arbres tropicaux additionnels dans les parcs OSM (densité naturelle)
+    let parkTreeCount = 0;
+    const maxParkTrees = 80;
+    for (const park of mapData.parks) {
+      if (parkTreeCount >= maxParkTrees || park.polygon.length < 3) {
+        break;
+      }
+      let cx = 0;
+      let cz = 0;
+      for (const p of park.polygon) {
+        cx += p[0];
+        cz += p[1];
+      }
+      cx /= park.polygon.length;
+      cz /= park.polygon.length;
+      const samples: Vec2Tuple[] = [[cx, cz]];
+      for (let i = 0; i < Math.min(3, park.polygon.length); i += 1) {
+        const p = park.polygon[i];
+        if (p) {
+          samples.push([(cx + p[0]) * 0.5, (cz + p[1]) * 0.5]);
+        }
+      }
+      for (const s of samples) {
+        if (parkTreeCount >= maxParkTrees) {
+          break;
+        }
+        if (
+          s[1] < sampleCoastlineZ(s[0], mapData.coastline) - 24 &&
+          !isNearProtectedLandmark(s[0], s[1]) &&
+          !isOnMajorRoad(s[0], s[1])
+        ) {
+          palmCoords.push({
+            x: s[0],
+            z: s[1],
+            scale: 0.92 + (parkTreeCount % 4) * 0.09,
+            rotY: (parkTreeCount * 1.7) % (Math.PI * 2),
+          });
+          parkTreeCount += 1;
         }
       }
     }
@@ -939,14 +1287,16 @@ export class CityBuilder {
       const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, palmCoords.length);
       trunkInst.castShadow = true;
 
-      // Multi-couronne feuillue réaliste : 5 plans croisés inclinés portant la grappe alphaTest tropicale !
+      // Multi-couronne feuillue tropicale plus dense et naturelle (7 plans croisés multi-niveaux)
       const crownParts: THREE.BufferGeometry[] = [];
       const layerSpecs: ReadonlyArray<{ w: number; h: number; y: number; tilt: number; yaw: number }> = [
-        { w: 5.8, h: 5.8, y: 0.4, tilt: Math.PI / 2, yaw: 0 },
-        { w: 5.2, h: 5.2, y: 0.95, tilt: Math.PI / 2 + 0.28, yaw: 0.6 },
-        { w: 5.2, h: 5.2, y: 0.95, tilt: Math.PI / 2 - 0.28, yaw: 2.1 },
-        { w: 4.8, h: 4.8, y: 0.65, tilt: 0.52, yaw: 0.9 },
-        { w: 4.8, h: 4.8, y: 0.65, tilt: -0.52, yaw: 2.45 },
+        { w: 6.2, h: 6.2, y: 0.25, tilt: Math.PI / 2, yaw: 0 },
+        { w: 5.6, h: 5.6, y: 0.85, tilt: Math.PI / 2 + 0.3, yaw: 0.55 },
+        { w: 5.6, h: 5.6, y: 0.85, tilt: Math.PI / 2 - 0.3, yaw: 2.05 },
+        { w: 4.8, h: 4.8, y: 1.45, tilt: Math.PI / 2 + 0.18, yaw: 1.3 },
+        { w: 5.0, h: 5.0, y: 0.65, tilt: 0.52, yaw: 0.85 },
+        { w: 5.0, h: 5.0, y: 0.65, tilt: -0.52, yaw: 2.4 },
+        { w: 4.4, h: 4.4, y: 1.15, tilt: 0.42, yaw: 1.65 },
       ];
       for (const ls of layerSpecs) {
         const plane = new THREE.PlaneGeometry(ls.w, ls.h).toNonIndexed();
@@ -1149,6 +1499,124 @@ export class CityBuilder {
       }
       tireInst.instanceMatrix.needsUpdate = true;
       this.group.add(tireInst);
+    }
+
+    // 4. Kiosques, étals de rue & parasols colorés wax sur les bas-côtés des avenues principales (2 InstancedMesh)
+    const kioskSpots: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
+    const maxKiosks = 72;
+    for (const road of mapData.roads) {
+      if (road.kind !== 'primary' && road.kind !== 'secondary') {
+        continue;
+      }
+      if (kioskSpots.length >= maxKiosks) {
+        break;
+      }
+      const stallOffset = road.width * 0.5 + 3.05;
+      let distAcc = 36;
+      for (let i = 0; i < road.points.length - 1 && kioskSpots.length < maxKiosks; i += 1) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        if (!a || !b) {
+          continue;
+        }
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 12) {
+          continue;
+        }
+        distAcc += segLen;
+        if (distAcc >= 78) {
+          distAcc = 0;
+          const mx = (a[0] + b[0]) * 0.5;
+          const mz = (a[1] + b[1]) * 0.5;
+          const nx = -dz / segLen;
+          const nz = dx / segLen;
+          const side = kioskSpots.length % 2 === 0 ? -1 : 1;
+          const kx = mx + nx * stallOffset * side;
+          const kz = mz + nz * stallOffset * side;
+          const coastZ = sampleCoastlineZ(kx, mapData.coastline);
+          if (
+            kz < coastZ - 26 &&
+            !isNearProtectedLandmark(kx, kz) &&
+            !isOnMajorRoad(kx, kz)
+          ) {
+            kioskSpots.push({
+              x: kx,
+              z: kz,
+              yaw: Math.atan2(dx, dz),
+              scale: 0.92 + (kioskSpots.length % 3) * 0.08,
+            });
+          }
+        }
+      }
+    }
+
+    if (kioskSpots.length > 0) {
+      // Structure bois + mât central de parasol fusionnée en 1 géométrie
+      const postGeo = new THREE.CylinderGeometry(0.055, 0.065, 2.55, 6).toNonIndexed();
+      postGeo.translate(0, 1.28, 0);
+      const tableTopGeo = new THREE.BoxGeometry(1.7, 0.12, 0.95).toNonIndexed();
+      tableTopGeo.translate(0, 0.88, 0);
+      const tableBaseGeo = new THREE.BoxGeometry(1.52, 0.82, 0.82).toNonIndexed();
+      tableBaseGeo.translate(0, 0.41, 0);
+      const frameMerged = mergeGeometries([postGeo, tableTopGeo, tableBaseGeo], false);
+      postGeo.dispose();
+      tableTopGeo.dispose();
+      tableBaseGeo.dispose();
+
+      const canopyGeo = registry.trackGeometry(new THREE.ConeGeometry(1.65, 0.65, 8));
+      canopyGeo.translate(0, 2.68, 0);
+
+      if (frameMerged) {
+        registry.trackGeometry(frameMerged);
+        const frameMat = registry.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            map: textures.woodDeck,
+            color: 0xd4a373,
+            roughness: 0.88,
+            metalness: 0.04,
+          })
+        );
+        const canopyMat = registry.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            map: textures.pagneWax,
+            roughness: 0.72,
+            metalness: 0.02,
+          })
+        );
+
+        const frameInst = new THREE.InstancedMesh(frameMerged, frameMat, kioskSpots.length);
+        const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, kioskSpots.length);
+        frameInst.castShadow = false;
+        canopyInst.castShadow = true;
+
+        const dummy = new THREE.Object3D();
+        const tint = new THREE.Color();
+        const parasolColors = [0xfef08a, 0xfca5a5, 0x86efac, 0x93c5fd, 0xfdba74, 0xffffff];
+
+        for (let i = 0; i < kioskSpots.length; i += 1) {
+          const ks = kioskSpots[i];
+          if (!ks) {
+            continue;
+          }
+          dummy.position.set(ks.x, 0.05, ks.z);
+          dummy.rotation.set(0, ks.yaw, 0);
+          dummy.scale.setScalar(ks.scale);
+          dummy.updateMatrix();
+          frameInst.setMatrixAt(i, dummy.matrix);
+          canopyInst.setMatrixAt(i, dummy.matrix);
+
+          tint.setHex(parasolColors[i % parasolColors.length] ?? 0xffffff);
+          canopyInst.setColorAt(i, tint);
+        }
+        frameInst.instanceMatrix.needsUpdate = true;
+        canopyInst.instanceMatrix.needsUpdate = true;
+        if (canopyInst.instanceColor) {
+          canopyInst.instanceColor.needsUpdate = true;
+        }
+        this.group.add(frameInst, canopyInst);
+      }
     }
   }
 

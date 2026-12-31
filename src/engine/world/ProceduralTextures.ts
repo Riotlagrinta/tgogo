@@ -1,10 +1,27 @@
 import * as THREE from 'three';
+import type { QualityPreset } from '../../shared/types';
 import {
   buildAoTextureFromHeight,
   buildNormalTextureFromHeight,
   buildRoughnessTextureFromHeight,
   generateTileableFbm,
 } from '../graphics/NoiseGenerator';
+
+export type EffectiveQuality = Exclude<QualityPreset, 'auto'>;
+
+function loadImageSafe(url: string): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
 
 function createCanvas(width: number, height: number): {
   canvas: HTMLCanvasElement;
@@ -47,12 +64,41 @@ function finalizeTexture(
  * Fournit diffuse + normalMap + roughnessMap + aoMap + emissiveMap sans aucun asset réseau externe.
  */
 export class ProceduralTextures {
-  // Façades OSM PBR
+  // Façades OSM PBR (legacy / fallback)
   public readonly facadeDiffuse: THREE.CanvasTexture;
   public readonly facadeNormal: THREE.CanvasTexture;
   public readonly facadeRoughness: THREE.CanvasTexture;
   public readonly facadeAo: THREE.CanvasTexture;
   public readonly facadeEmissive: THREE.CanvasTexture;
+
+  // Sets PBR dédiés Lomé / Overture (maisons tôle, boutiques, tours, trottoirs, parcs)
+  public readonly tinRoofDiffuse: THREE.CanvasTexture;
+  public readonly tinRoofNormal: THREE.CanvasTexture;
+  public readonly tinRoofRoughness: THREE.CanvasTexture;
+
+  public readonly houseWallDiffuse: THREE.CanvasTexture;
+  public readonly houseWallNormal: THREE.CanvasTexture;
+  public readonly houseWallRoughness: THREE.CanvasTexture;
+  public readonly houseWallEmissive: THREE.CanvasTexture;
+
+  public readonly shopWallDiffuse: THREE.CanvasTexture;
+  public readonly shopWallNormal: THREE.CanvasTexture;
+  public readonly shopWallRoughness: THREE.CanvasTexture;
+  public readonly shopWallEmissive: THREE.CanvasTexture;
+  public readonly emissiveShop: THREE.CanvasTexture;
+
+  public readonly towerWallDiffuse: THREE.CanvasTexture;
+  public readonly towerWallNormal: THREE.CanvasTexture;
+  public readonly towerWallRoughness: THREE.CanvasTexture;
+  public readonly towerWallEmissive: THREE.CanvasTexture;
+
+  public readonly sidewalkDiffuse: THREE.CanvasTexture;
+  public readonly sidewalkNormal: THREE.CanvasTexture;
+  public readonly sidewalkRoughness: THREE.CanvasTexture;
+
+  public readonly parkGrassDiffuse: THREE.CanvasTexture;
+  public readonly parkGrassNormal: THREE.CanvasTexture;
+  public readonly parkGrassRoughness: THREE.CanvasTexture;
 
   // Hôtel 2 Février
   public readonly hotel2FevrierDiffuse: THREE.CanvasTexture;
@@ -95,6 +141,8 @@ export class ProceduralTextures {
 
   private readonly signCache = new Map<string, THREE.CanvasTexture>();
   private readonly ownedTextures: THREE.Texture[] = [];
+  private disposed = false;
+  private hydrationStarted = false;
 
   constructor() {
     const facade = this.buildFacadePbrSet();
@@ -103,6 +151,40 @@ export class ProceduralTextures {
     this.facadeRoughness = facade.roughness;
     this.facadeAo = facade.ao;
     this.facadeEmissive = facade.emissive;
+
+    const tinRoof = this.buildTinRoofPbrSet();
+    this.tinRoofDiffuse = tinRoof.diffuse;
+    this.tinRoofNormal = tinRoof.normal;
+    this.tinRoofRoughness = tinRoof.roughness;
+
+    const houseWall = this.buildHouseWallPbrSet();
+    this.houseWallDiffuse = houseWall.diffuse;
+    this.houseWallNormal = houseWall.normal;
+    this.houseWallRoughness = houseWall.roughness;
+    this.houseWallEmissive = houseWall.emissive;
+
+    const shopWall = this.buildShopWallPbrSet();
+    this.shopWallDiffuse = shopWall.diffuse;
+    this.shopWallNormal = shopWall.normal;
+    this.shopWallRoughness = shopWall.roughness;
+    this.shopWallEmissive = shopWall.emissive;
+    this.emissiveShop = shopWall.emissive;
+
+    const towerWall = this.buildTowerWallPbrSet();
+    this.towerWallDiffuse = towerWall.diffuse;
+    this.towerWallNormal = towerWall.normal;
+    this.towerWallRoughness = towerWall.roughness;
+    this.towerWallEmissive = towerWall.emissive;
+
+    const sidewalk = this.buildSidewalkPbrSet();
+    this.sidewalkDiffuse = sidewalk.diffuse;
+    this.sidewalkNormal = sidewalk.normal;
+    this.sidewalkRoughness = sidewalk.roughness;
+
+    const parkGrass = this.buildParkGrassPbrSet();
+    this.parkGrassDiffuse = parkGrass.diffuse;
+    this.parkGrassNormal = parkGrass.normal;
+    this.parkGrassRoughness = parkGrass.roughness;
 
     const hotel = this.buildHotel2FevrierPair();
     this.hotel2FevrierDiffuse = hotel.diffuse;
@@ -150,6 +232,27 @@ export class ProceduralTextures {
       this.facadeRoughness,
       this.facadeAo,
       this.facadeEmissive,
+      this.tinRoofDiffuse,
+      this.tinRoofNormal,
+      this.tinRoofRoughness,
+      this.houseWallDiffuse,
+      this.houseWallNormal,
+      this.houseWallRoughness,
+      this.houseWallEmissive,
+      this.shopWallDiffuse,
+      this.shopWallNormal,
+      this.shopWallRoughness,
+      this.shopWallEmissive,
+      this.towerWallDiffuse,
+      this.towerWallNormal,
+      this.towerWallRoughness,
+      this.towerWallEmissive,
+      this.sidewalkDiffuse,
+      this.sidewalkNormal,
+      this.sidewalkRoughness,
+      this.parkGrassDiffuse,
+      this.parkGrassNormal,
+      this.parkGrassRoughness,
       this.hotel2FevrierDiffuse,
       this.hotel2FevrierEmissive,
       this.asphaltPrimary,
@@ -176,6 +279,261 @@ export class ProceduralTextures {
       this.glowHalo,
       this.contactShadowTex
     );
+
+    // Promouvoir les 25 CanvasTextures hydratables en 512x512 avant le 1er upload WebGL2
+    // (évite GL_INVALID_VALUE texStorage2D immutable 256 -> 512 lors de hydratePhotoPbr).
+    const hydratedTextures: THREE.CanvasTexture[] = [
+      this.asphaltPrimary,
+      this.asphaltSecondary,
+      this.asphaltNormal,
+      this.asphaltRoughness,
+      this.urbanGroundMap,
+      this.urbanGroundNormal,
+      this.urbanGroundRoughness,
+      this.tinRoofDiffuse,
+      this.tinRoofNormal,
+      this.tinRoofRoughness,
+      this.houseWallDiffuse,
+      this.houseWallNormal,
+      this.houseWallRoughness,
+      this.shopWallDiffuse,
+      this.shopWallNormal,
+      this.shopWallRoughness,
+      this.sandTexture,
+      this.sandNormal,
+      this.sandRoughness,
+      this.sidewalkDiffuse,
+      this.sidewalkNormal,
+      this.sidewalkRoughness,
+      this.parkGrassDiffuse,
+      this.parkGrassNormal,
+      this.parkGrassRoughness,
+    ];
+    for (const tex of hydratedTextures) {
+      this.promoteCanvasToSize(tex, 512);
+    }
+  }
+
+  private promoteCanvasToSize(tex: THREE.CanvasTexture, targetSize: number): void {
+    const src = tex.image as HTMLCanvasElement | undefined;
+    if (!src || (src.width === targetSize && src.height === targetSize)) {
+      return;
+    }
+    const { canvas, ctx } = createCanvas(targetSize, targetSize);
+    ctx.drawImage(src, 0, 0, targetSize, targetSize);
+    tex.image = canvas;
+    tex.needsUpdate = true;
+  }
+
+  /**
+   * Hydrate progressivement les textures procédurales avec les vraies photos PBR Poly Haven CC0
+   * (`/textures/pbr/<name>_{diff,nor,rough}.webp`) par ordre de priorité P0 -> P1 -> P2.
+   * Totalement non-bloquant et fail-safe (404/offline silencieux).
+   */
+  public hydratePhotoPbr(quality: EffectiveQuality, onUpgrade?: () => void): void {
+    if (this.hydrationStarted || this.disposed) {
+      return;
+    }
+    this.hydrationStarted = true;
+    const skipLowPriorityRough = quality === 'eco';
+
+    const updateTexImage = (
+      tex: THREE.CanvasTexture,
+      source: HTMLImageElement | HTMLCanvasElement
+    ): void => {
+      if (this.disposed) {
+        return;
+      }
+      const target = tex.image as HTMLCanvasElement | undefined;
+      if (target && typeof target.getContext === 'function') {
+        const ctx = target.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, target.width, target.height);
+          ctx.drawImage(source, 0, 0, target.width, target.height);
+          tex.needsUpdate = true;
+          return;
+        }
+      }
+      tex.image = source;
+      tex.needsUpdate = true;
+    };
+
+    const loadSet = async (
+      name: string,
+      includeRough: boolean
+    ): Promise<{
+      diff: HTMLImageElement | null;
+      nor: HTMLImageElement | null;
+      rough: HTMLImageElement | null;
+    }> => {
+      const base = `/textures/pbr/${name}`;
+      const [diff, nor, rough] = await Promise.all([
+        loadImageSafe(`${base}_diff.webp`),
+        loadImageSafe(`${base}_nor.webp`),
+        includeRough ? loadImageSafe(`${base}_rough.webp`) : Promise.resolve(null),
+      ]);
+      return { diff, nor, rough };
+    };
+
+    const runHydration = async (): Promise<void> => {
+      // === P0 : Routes, latérite, toits tôle ondulée, crépi résidentiel ===
+      const [asphaltSet, lateriteSet, roofSet, plasterSet] = await Promise.all([
+        loadSet('asphalt', true),
+        loadSet('laterite', true),
+        loadSet('roof_iron', true),
+        loadSet('plaster', true),
+      ]);
+
+      if (this.disposed) {
+        return;
+      }
+
+      let p0Changed = false;
+      if (asphaltSet.diff) {
+        const prim = this.composePhotoAsphaltCanvas(asphaltSet.diff, true);
+        const sec = this.composePhotoAsphaltCanvas(asphaltSet.diff, false);
+        updateTexImage(this.asphaltPrimary, prim);
+        updateTexImage(this.asphaltSecondary, sec);
+        p0Changed = true;
+      }
+      if (asphaltSet.nor) {
+        updateTexImage(this.asphaltNormal, asphaltSet.nor);
+        p0Changed = true;
+      }
+      if (asphaltSet.rough) {
+        updateTexImage(this.asphaltRoughness, asphaltSet.rough);
+        p0Changed = true;
+      }
+
+      if (lateriteSet.diff) {
+        updateTexImage(this.urbanGroundMap, lateriteSet.diff);
+        p0Changed = true;
+      }
+      if (lateriteSet.nor) {
+        updateTexImage(this.urbanGroundNormal, lateriteSet.nor);
+        p0Changed = true;
+      }
+      if (lateriteSet.rough) {
+        updateTexImage(this.urbanGroundRoughness, lateriteSet.rough);
+        p0Changed = true;
+      }
+
+      if (roofSet.diff) {
+        updateTexImage(this.tinRoofDiffuse, roofSet.diff);
+        p0Changed = true;
+      }
+      if (roofSet.nor) {
+        updateTexImage(this.tinRoofNormal, roofSet.nor);
+        p0Changed = true;
+      }
+      if (roofSet.rough) {
+        updateTexImage(this.tinRoofRoughness, roofSet.rough);
+        p0Changed = true;
+      }
+
+      if (plasterSet.diff) {
+        const houseComp = this.composePhotoHouseWallCanvas(plasterSet.diff);
+        updateTexImage(this.houseWallDiffuse, houseComp);
+        p0Changed = true;
+      }
+      if (plasterSet.nor) {
+        updateTexImage(this.houseWallNormal, plasterSet.nor);
+        p0Changed = true;
+      }
+      if (plasterSet.rough) {
+        updateTexImage(this.houseWallRoughness, plasterSet.rough);
+        p0Changed = true;
+      }
+
+      if (p0Changed) {
+        onUpgrade?.();
+      }
+
+      // === P1 : Béton boutiques & sable plage ===
+      const [concreteSet, sandSet] = await Promise.all([
+        loadSet('concrete', !skipLowPriorityRough),
+        loadSet('sand', !skipLowPriorityRough),
+      ]);
+
+      if (this.disposed) {
+        return;
+      }
+
+      let p1Changed = false;
+      if (concreteSet.diff) {
+        const shopComp = this.composePhotoShopWallCanvas(concreteSet.diff);
+        updateTexImage(this.shopWallDiffuse, shopComp);
+        p1Changed = true;
+      }
+      if (concreteSet.nor) {
+        updateTexImage(this.shopWallNormal, concreteSet.nor);
+        p1Changed = true;
+      }
+      if (concreteSet.rough) {
+        updateTexImage(this.shopWallRoughness, concreteSet.rough);
+        p1Changed = true;
+      }
+
+      if (sandSet.diff) {
+        updateTexImage(this.sandTexture, sandSet.diff);
+        p1Changed = true;
+      }
+      if (sandSet.nor) {
+        updateTexImage(this.sandNormal, sandSet.nor);
+        p1Changed = true;
+      }
+      if (sandSet.rough) {
+        updateTexImage(this.sandRoughness, sandSet.rough);
+        p1Changed = true;
+      }
+
+      if (p1Changed) {
+        onUpgrade?.();
+      }
+
+      // === P2 : Pavés trottoirs & herbe parcs ===
+      const [cobbleSet, parkSet] = await Promise.all([
+        loadSet('cobble', !skipLowPriorityRough),
+        loadSet('park', !skipLowPriorityRough),
+      ]);
+
+      if (this.disposed) {
+        return;
+      }
+
+      let p2Changed = false;
+      if (cobbleSet.diff) {
+        updateTexImage(this.sidewalkDiffuse, cobbleSet.diff);
+        p2Changed = true;
+      }
+      if (cobbleSet.nor) {
+        updateTexImage(this.sidewalkNormal, cobbleSet.nor);
+        p2Changed = true;
+      }
+      if (cobbleSet.rough) {
+        updateTexImage(this.sidewalkRoughness, cobbleSet.rough);
+        p2Changed = true;
+      }
+
+      if (parkSet.diff) {
+        updateTexImage(this.parkGrassDiffuse, parkSet.diff);
+        p2Changed = true;
+      }
+      if (parkSet.nor) {
+        updateTexImage(this.parkGrassNormal, parkSet.nor);
+        p2Changed = true;
+      }
+      if (parkSet.rough) {
+        updateTexImage(this.parkGrassRoughness, parkSet.rough);
+        p2Changed = true;
+      }
+
+      if (p2Changed) {
+        onUpgrade?.();
+      }
+    };
+
+    void runHydration();
   }
 
   /**
@@ -223,6 +581,547 @@ export class ProceduralTextures {
     this.signCache.set(key, tex);
     this.ownedTextures.push(tex);
     return tex;
+  }
+
+  private drawAsphaltMarkings(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    isPrimary: boolean
+  ): void {
+    const s = size / 256;
+    // Bordures trottoir latérales
+    ctx.fillStyle = 'rgba(91, 100, 114, 0.85)';
+    ctx.fillRect(0, 0, Math.round(12 * s), size);
+    ctx.fillRect(size - Math.round(12 * s), 0, Math.round(12 * s), size);
+
+    // Lignes de rive blanches patinées
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.82)';
+    ctx.fillRect(Math.round(16 * s), 0, Math.max(2, Math.round(4 * s)), size);
+    ctx.fillRect(size - Math.round(20 * s), 0, Math.max(2, Math.round(4 * s)), size);
+
+    // Marquage axial Lomé
+    if (isPrimary) {
+      ctx.fillStyle = '#FACC15';
+      const step = Math.round(64 * s);
+      const dashLen = Math.round(38 * s);
+      const lineW = Math.max(2, Math.round(5 * s));
+      for (let y = Math.round(12 * s); y < size; y += step) {
+        ctx.fillRect(Math.round(122 * s), y, lineW, dashLen);
+        ctx.fillRect(Math.round(130 * s), y, lineW, dashLen);
+      }
+    } else {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.84)';
+      const step = Math.round(64 * s);
+      const dashLen = Math.round(32 * s);
+      const lineW = Math.max(2, Math.round(6 * s));
+      for (let y = Math.round(16 * s); y < size; y += step) {
+        ctx.fillRect(Math.round(125 * s), y, lineW, dashLen);
+      }
+    }
+  }
+
+  private composePhotoAsphaltCanvas(
+    photo: HTMLImageElement,
+    isPrimary: boolean
+  ): HTMLCanvasElement {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.drawImage(photo, 0, 0, size, size);
+    // Légère patine sombre sur les axes primaires pour contraster le marquage jaune
+    ctx.fillStyle = isPrimary ? 'rgba(15, 20, 28, 0.34)' : 'rgba(22, 28, 38, 0.24)';
+    ctx.fillRect(0, 0, size, size);
+    this.drawAsphaltMarkings(ctx, size, isPrimary);
+    return canvas;
+  }
+
+  /**
+   * Superpose des ouvertures résidentielles loméennes (fenêtres à persiennes, porte bois, plinthe)
+   * sur un fond de crépi (procédural ou photo Poly Haven) pour éviter tout aspect "tour de bureaux".
+   */
+  private drawHouseWallOverlay(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    emisCtx?: CanvasRenderingContext2D,
+    heightMap?: Float32Array
+  ): void {
+    const s = size / 256;
+    const setHeightRect = (x0: number, y0: number, w: number, h: number, val: number): void => {
+      if (!heightMap) return;
+      const sx = Math.max(0, Math.floor(x0));
+      const sy = Math.max(0, Math.floor(y0));
+      const ex = Math.min(size, Math.ceil(x0 + w));
+      const ey = Math.min(size, Math.ceil(y0 + h));
+      for (let y = sy; y < ey; y += 1) {
+        for (let x = sx; x < ex; x += 1) {
+          heightMap[y * size + x] = val;
+        }
+      }
+    };
+
+    // Plinthe basse anti-éclaboussure de latérite/ciment
+    const plinthH = Math.round(28 * s);
+    ctx.fillStyle = 'rgba(116, 98, 82, 0.34)';
+    ctx.fillRect(0, size - plinthH, size, plinthH);
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.25)';
+    ctx.fillRect(0, size - plinthH, size, Math.max(1, Math.round(2 * s)));
+    setHeightRect(0, size - plinthH, size, plinthH, 0.78);
+
+    // Corniche haute légère sous toiture
+    const eavesH = Math.round(12 * s);
+    ctx.fillStyle = 'rgba(65, 55, 45, 0.30)';
+    ctx.fillRect(0, 0, size, eavesH);
+    setHeightRect(0, 0, size, eavesH, 0.85);
+
+    // 2 fenêtres à persiennes/volets bois + 1 porte résidentielle (sur 1 unité 6m × 4m)
+    const windows: ReadonlyArray<{ x: number; y: number; w: number; h: number; lit: boolean }> = [
+      { x: 24 * s, y: 74 * s, w: 58 * s, h: 66 * s, lit: true },
+      { x: 174 * s, y: 74 * s, w: 58 * s, h: 66 * s, lit: false },
+    ];
+
+    for (const win of windows) {
+      // Encadrement maçonné clair
+      ctx.fillStyle = 'rgba(250, 246, 238, 0.72)';
+      ctx.fillRect(win.x - 5 * s, win.y - 5 * s, win.w + 10 * s, win.h + 10 * s);
+      // Appui de fenêtre ombré
+      ctx.fillStyle = 'rgba(70, 58, 48, 0.55)';
+      ctx.fillRect(win.x - 7 * s, win.y + win.h + 2 * s, win.w + 14 * s, 6 * s);
+
+      setHeightRect(win.x - 5 * s, win.y - 5 * s, win.w + 10 * s, win.h + 10 * s, 0.84);
+      setHeightRect(win.x, win.y, win.w, win.h, 0.2);
+
+      // Fond intérieur sombre / persiennes bois tropical
+      ctx.fillStyle = '#2B241E';
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+
+      // Lamelles persiennes bois/alu horizontales
+      const slatStep = Math.max(4, Math.round(7 * s));
+      ctx.fillStyle = '#5E4632';
+      for (let sy = win.y + 3 * s; sy < win.y + win.h - 2 * s; sy += slatStep) {
+        ctx.fillRect(win.x + 2 * s, sy, win.w - 4 * s, Math.max(2, Math.round(3.5 * s)));
+      }
+
+      // Montant central vertical
+      ctx.fillStyle = '#7C5D42';
+      ctx.fillRect(win.x + win.w * 0.5 - 2 * s, win.y, 4 * s, win.h);
+
+      if (emisCtx && win.lit) {
+        emisCtx.fillStyle = '#FCD34D';
+        for (let sy = win.y + 5 * s; sy < win.y + win.h - 4 * s; sy += slatStep) {
+          emisCtx.fillRect(win.x + 4 * s, sy, win.w - 8 * s, Math.max(1, Math.round(2 * s)));
+        }
+      }
+    }
+
+    // Porte d'entrée centrale (bois verni / métal peint)
+    const doorX = 104 * s;
+    const doorY = 108 * s;
+    const doorW = 48 * s;
+    const doorH = size - doorY - 4 * s;
+
+    ctx.fillStyle = 'rgba(248, 244, 236, 0.65)';
+    ctx.fillRect(doorX - 4 * s, doorY - 4 * s, doorW + 8 * s, doorH + 4 * s);
+    setHeightRect(doorX - 4 * s, doorY - 4 * s, doorW + 8 * s, doorH + 4 * s, 0.82);
+    setHeightRect(doorX, doorY, doorW, doorH, 0.28);
+
+    ctx.fillStyle = '#4A3121';
+    ctx.fillRect(doorX, doorY, doorW, doorH);
+    ctx.strokeStyle = '#6B4831';
+    ctx.lineWidth = Math.max(1.5, 2 * s);
+    ctx.strokeRect(doorX + 6 * s, doorY + 8 * s, doorW - 12 * s, doorH * 0.42);
+    ctx.strokeRect(doorX + 6 * s, doorY + doorH * 0.56, doorW - 12 * s, doorH * 0.34);
+
+    // Imposte vitrée au-dessus de la porte (lumière douce la nuit)
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(doorX + 4 * s, doorY - 18 * s, doorW - 8 * s, 12 * s);
+    if (emisCtx) {
+      emisCtx.fillStyle = '#FDE68A';
+      emisCtx.fillRect(doorX + 6 * s, doorY - 16 * s, doorW - 12 * s, 8 * s);
+    }
+  }
+
+  private composePhotoHouseWallCanvas(photo: HTMLImageElement): HTMLCanvasElement {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.drawImage(photo, 0, 0, size, size);
+    // Rehausse légèrement la luminosité du crépi afin que `vertexColors` (`wc`) reste fidèle
+    ctx.fillStyle = 'rgba(252, 248, 240, 0.28)';
+    ctx.fillRect(0, 0, size, size);
+    this.drawHouseWallOverlay(ctx, size);
+    return canvas;
+  }
+
+  /**
+   * Superpose des devantures boutiques loméennes (auvents, vitrines, fenêtres étage)
+   * sur un fond béton (procédural ou photo Poly Haven).
+   */
+  private drawShopWallOverlay(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    emisCtx?: CanvasRenderingContext2D,
+    heightMap?: Float32Array
+  ): void {
+    const s = size / 256;
+    const setHeightRect = (x0: number, y0: number, w: number, h: number, val: number): void => {
+      if (!heightMap) return;
+      const sx = Math.max(0, Math.floor(x0));
+      const sy = Math.max(0, Math.floor(y0));
+      const ex = Math.min(size, Math.ceil(x0 + w));
+      const ey = Math.min(size, Math.ceil(y0 + h));
+      for (let y = sy; y < ey; y += 1) {
+        for (let x = sx; x < ex; x += 1) {
+          heightMap[y * size + x] = val;
+        }
+      }
+    };
+
+    // Bandeau de séparation d'étage
+    const midY = Math.round(126 * s);
+    ctx.fillStyle = 'rgba(72, 66, 60, 0.36)';
+    ctx.fillRect(0, midY, size, Math.round(7 * s));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(0, midY + Math.round(7 * s), size, Math.round(3 * s));
+    setHeightRect(0, midY, size, 10 * s, 0.9);
+
+    // Étage supérieur : 3 baies vitrées / balcons résidentiels & bureaux
+    const topCols = 3;
+    const colW = size / topCols;
+    for (let c = 0; c < topCols; c += 1) {
+      const wx = c * colW + 14 * s;
+      const wy = 24 * s;
+      const ww = colW - 28 * s;
+      const wh = 74 * s;
+
+      ctx.fillStyle = 'rgba(245, 245, 245, 0.65)';
+      ctx.fillRect(wx - 4 * s, wy - 4 * s, ww + 8 * s, wh + 8 * s);
+      setHeightRect(wx - 4 * s, wy - 4 * s, ww + 8 * s, wh + 8 * s, 0.84);
+      setHeightRect(wx, wy, ww, wh, 0.16);
+
+      const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+      g.addColorStop(0, '#2C4969');
+      g.addColorStop(1, '#142233');
+      ctx.fillStyle = g;
+      ctx.fillRect(wx, wy, ww, wh);
+
+      // Garde-corps balcon métallique
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.7)';
+      ctx.lineWidth = Math.max(1.5, 2 * s);
+      ctx.strokeRect(wx - 2 * s, wy + wh * 0.64, ww + 4 * s, wh * 0.34);
+
+      if (emisCtx && c !== 1) {
+        emisCtx.fillStyle = c === 0 ? '#FDE68A' : '#BAE6FD';
+        emisCtx.fillRect(wx + 3 * s, wy + 3 * s, ww - 6 * s, wh * 0.6);
+      }
+    }
+
+    // Rez-de-chaussée : 2 devantures boutiques colorées avec auvents rayés
+    const shops: ReadonlyArray<{
+      x: number;
+      w: number;
+      banner: string;
+      awningA: string;
+      awningB: string;
+    }> = [
+      { x: 10 * s, w: 112 * s, banner: '#0F766E', awningA: '#DC2626', awningB: '#FEF3C7' },
+      { x: 134 * s, w: 112 * s, banner: '#1D4ED8', awningA: '#15803D', awningB: '#FACC15' },
+    ];
+
+    for (const sh of shops) {
+      const sy = 142 * s;
+      const bannerH = 22 * s;
+      // Enseigne colorée
+      ctx.fillStyle = sh.banner;
+      ctx.fillRect(sh.x, sy, sh.w, bannerH);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.fillRect(sh.x + 12 * s, sy + 7 * s, sh.w - 24 * s, 6 * s);
+
+      // Auvent rayé
+      const awnY = sy + bannerH;
+      const awnH = 16 * s;
+      const stripes = 6;
+      const stW = sh.w / stripes;
+      for (let i = 0; i < stripes; i += 1) {
+        ctx.fillStyle = i % 2 === 0 ? sh.awningA : sh.awningB;
+        ctx.fillRect(sh.x + i * stW, awnY, stW + 0.5, awnH);
+      }
+      setHeightRect(sh.x, awnY, sh.w, awnH, 0.94);
+
+      // Vitrine boutique lumineuse
+      const vitY = awnY + awnH + 2 * s;
+      const vitH = size - vitY - 6 * s;
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(sh.x + 4 * s, vitY, sh.w - 8 * s, vitH);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.25)';
+      ctx.fillRect(sh.x + 8 * s, vitY + 4 * s, sh.w - 16 * s, vitH - 10 * s);
+      setHeightRect(sh.x + 4 * s, vitY, sh.w - 8 * s, vitH, 0.14);
+
+      if (emisCtx) {
+        emisCtx.fillStyle = '#FBBF24';
+        emisCtx.fillRect(sh.x + 8 * s, vitY + 4 * s, sh.w - 16 * s, vitH - 10 * s);
+        emisCtx.fillStyle = '#FEF08A';
+        emisCtx.fillRect(sh.x + 10 * s, sy + 5 * s, sh.w - 20 * s, 10 * s);
+      }
+    }
+  }
+
+  private composePhotoShopWallCanvas(photo: HTMLImageElement): HTMLCanvasElement {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.drawImage(photo, 0, 0, size, size);
+    ctx.fillStyle = 'rgba(248, 246, 242, 0.26)';
+    ctx.fillRect(0, 0, size, size);
+    this.drawShopWallOverlay(ctx, size);
+    return canvas;
+  }
+
+  private buildTinRoofPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const weather = generateTileableFbm(size, 6, 4, 701);
+    const heightMap = new Float32Array(size * size);
+    const roughMap = new Float32Array(size * size);
+    const { canvas, ctx } = createCanvas(size, size);
+    const img = ctx.createImageData(size, size);
+
+    const corrugations = 16;
+    for (let y = 0; y < size; y += 1) {
+      const seam = y % 64 < 3 ? 0.18 : 0;
+      for (let x = 0; x < size; x += 1) {
+        const i = y * size + x;
+        const n = weather[i] ?? 0.5;
+        // Ondulations sinusoïdales nettes de tôle galvanisée
+        const wave = Math.sin((x / size) * Math.PI * 2 * corrugations) * 0.5 + 0.5;
+        heightMap[i] = Math.max(0, Math.min(1, wave * 0.72 + n * 0.22 - seam));
+        roughMap[i] = Math.max(0.22, Math.min(0.92, 0.36 + n * 0.44 + seam * 0.3));
+
+        // Base neutre claire (195..245) afin de recevoir la teinte `rc` en vertexColors (rouille, zinc, bleu, vert)
+        const base = 204 + wave * 34 + (n - 0.5) * 26 - seam * 55;
+        const idx = i * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(base + 3)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base)));
+        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base - 3)));
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    return {
+      diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 2.8),
+      roughness: buildRoughnessTextureFromHeight(roughMap, size, 0.32, 0.85),
+    };
+  }
+
+  private buildHouseWallPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+    emissive: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const stucco = generateTileableFbm(size, 7, 4, 733);
+    const heightMap = new Float32Array(size * size);
+    const diff = createCanvas(size, size);
+    const emis = createCanvas(size, size);
+
+    const img = diff.ctx.createImageData(size, size);
+    for (let i = 0; i < size * size; i += 1) {
+      const n = stucco[i] ?? 0.5;
+      heightMap[i] = 0.62 + (n - 0.5) * 0.24;
+      const tone = Math.round(234 + (n - 0.5) * 26);
+      const idx = i * 4;
+      img.data[idx] = Math.min(255, tone + 4);
+      img.data[idx + 1] = Math.min(255, tone);
+      img.data[idx + 2] = Math.max(0, tone - 8);
+      img.data[idx + 3] = 255;
+    }
+    diff.ctx.putImageData(img, 0, 0);
+
+    emis.ctx.fillStyle = '#000000';
+    emis.ctx.fillRect(0, 0, size, size);
+
+    this.drawHouseWallOverlay(diff.ctx, size, emis.ctx, heightMap);
+
+    return {
+      diffuse: finalizeTexture(diff.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.9),
+      roughness: buildRoughnessTextureFromHeight(heightMap, size, 0.68, 0.94),
+      emissive: finalizeTexture(emis.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+    };
+  }
+
+  private buildShopWallPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+    emissive: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const fbm = generateTileableFbm(size, 8, 4, 757);
+    const heightMap = new Float32Array(size * size);
+    const diff = createCanvas(size, size);
+    const emis = createCanvas(size, size);
+
+    const img = diff.ctx.createImageData(size, size);
+    for (let i = 0; i < size * size; i += 1) {
+      const n = fbm[i] ?? 0.5;
+      heightMap[i] = 0.64 + (n - 0.5) * 0.2;
+      const tone = Math.round(230 + (n - 0.5) * 24);
+      const idx = i * 4;
+      img.data[idx] = Math.min(255, tone + 2);
+      img.data[idx + 1] = Math.min(255, tone);
+      img.data[idx + 2] = Math.max(0, tone - 4);
+      img.data[idx + 3] = 255;
+    }
+    diff.ctx.putImageData(img, 0, 0);
+
+    emis.ctx.fillStyle = '#000000';
+    emis.ctx.fillRect(0, 0, size, size);
+
+    this.drawShopWallOverlay(diff.ctx, size, emis.ctx, heightMap);
+
+    return {
+      diffuse: finalizeTexture(diff.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 2.0),
+      roughness: buildRoughnessTextureFromHeight(heightMap, size, 0.35, 0.88),
+      emissive: finalizeTexture(emis.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+    };
+  }
+
+  private buildTowerWallPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+    emissive: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const diff = createCanvas(size, size);
+    const emis = createCanvas(size, size);
+    const rough = createCanvas(size, size);
+    const heightMap = new Float32Array(size * size);
+    heightMap.fill(0.8);
+
+    diff.ctx.fillStyle = '#D8E0E8';
+    diff.ctx.fillRect(0, 0, size, size);
+    rough.ctx.fillStyle = 'rgb(165, 165, 165)';
+    rough.ctx.fillRect(0, 0, size, size);
+    emis.ctx.fillStyle = '#000000';
+    emis.ctx.fillRect(0, 0, size, size);
+
+    const rows = 6;
+    const cols = 4;
+    const rowH = size / rows;
+    const colW = size / cols;
+
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * rowH;
+      diff.ctx.fillStyle = '#CBD5E1';
+      diff.ctx.fillRect(0, y, size, 7);
+      for (let c = 0; c < cols; c += 1) {
+        const x = c * colW;
+        const wx = x + 5;
+        const wy = y + 9;
+        const ww = colW - 10;
+        const wh = rowH - 12;
+
+        const g = diff.ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+        g.addColorStop(0, '#38BDF8');
+        g.addColorStop(0.45, '#0369A1');
+        g.addColorStop(1, '#0F172A');
+        diff.ctx.fillStyle = g;
+        diff.ctx.fillRect(wx, wy, ww, wh);
+
+        rough.ctx.fillStyle = 'rgb(30, 30, 30)';
+        rough.ctx.fillRect(wx, wy, ww, wh);
+
+        for (let py = Math.floor(wy); py < Math.min(size, Math.ceil(wy + wh)); py += 1) {
+          for (let px = Math.floor(wx); px < Math.min(size, Math.ceil(wx + ww)); px += 1) {
+            heightMap[py * size + px] = 0.2;
+          }
+        }
+
+        if ((r * 19 + c * 11 + r * c) % 5 < 3) {
+          emis.ctx.fillStyle = (r + c) % 3 === 0 ? '#BAE6FD' : '#FEF08A';
+          emis.ctx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+        }
+      }
+    }
+
+    return {
+      diffuse: finalizeTexture(diff.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.8),
+      roughness: finalizeTexture(rough.canvas, { repeat: true, srgb: false, anisotropy: 4 }),
+      emissive: finalizeTexture(emis.canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+    };
+  }
+
+  private buildSidewalkPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const fbm = generateTileableFbm(size, 10, 3, 811);
+    const heightMap = new Float32Array(size * size);
+    const { canvas, ctx } = createCanvas(size, size);
+    const img = ctx.createImageData(size, size);
+
+    for (let y = 0; y < size; y += 1) {
+      const row = Math.floor(y / 32);
+      const xShift = (row % 2) * 32;
+      for (let x = 0; x < size; x += 1) {
+        const i = y * size + x;
+        const n = fbm[i] ?? 0.5;
+        const isJoint = y % 32 < 2 || (x + xShift) % 64 < 2;
+        heightMap[i] = isJoint ? 0.22 : 0.72 + (n - 0.5) * 0.22;
+        const base = isJoint ? 128 : Math.round(182 + (n - 0.5) * 30);
+        const idx = i * 4;
+        img.data[idx] = Math.min(255, base + 4);
+        img.data[idx + 1] = Math.min(255, base + 2);
+        img.data[idx + 2] = Math.max(0, base - 4);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    return {
+      diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.8),
+      roughness: buildRoughnessTextureFromHeight(heightMap, size, 0.76, 0.96),
+    };
+  }
+
+  private buildParkGrassPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const macro = generateTileableFbm(size, 5, 4, 853);
+    const blades = generateTileableFbm(size, 26, 3, 863);
+    const heightMap = new Float32Array(size * size);
+    const { canvas, ctx } = createCanvas(size, size);
+    const img = ctx.createImageData(size, size);
+
+    for (let i = 0; i < size * size; i += 1) {
+      const m = macro[i] ?? 0.5;
+      const b = blades[i] ?? 0.5;
+      heightMap[i] = m * 0.45 + b * 0.55;
+      const idx = i * 4;
+      img.data[idx] = Math.max(0, Math.min(255, Math.round(64 + (m - 0.5) * 28 + (b - 0.5) * 18)));
+      img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(138 + (m - 0.5) * 38 + (b - 0.5) * 24)));
+      img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(62 + (m - 0.5) * 20 + (b - 0.5) * 12)));
+      img.data[idx + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+
+    return {
+      diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.5),
+      roughness: buildRoughnessTextureFromHeight(heightMap, size, 0.84, 0.98),
+    };
   }
 
   private buildFacadePbrSet(): {
@@ -447,30 +1346,7 @@ export class ProceduralTextures {
         }
       }
       ctx.putImageData(img, 0, 0);
-
-      // Bordures trottoir latérales
-      ctx.fillStyle = '#5B6472';
-      ctx.fillRect(0, 0, 12, size);
-      ctx.fillRect(size - 12, 0, 12, size);
-
-      // Lignes de rive blanches légèrement patinées
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.76)';
-      ctx.fillRect(16, 0, 4, size);
-      ctx.fillRect(size - 20, 0, 4, size);
-
-      // Marquage axial Lomé
-      if (isPrimary) {
-        ctx.fillStyle = '#FACC15';
-        for (let y = 12; y < size; y += 64) {
-          ctx.fillRect(122, y, 5, 38);
-          ctx.fillRect(130, y, 5, 38);
-        }
-      } else {
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
-        for (let y = 16; y < size; y += 64) {
-          ctx.fillRect(125, y, 6, 32);
-        }
-      }
+      this.drawAsphaltMarkings(ctx, size, isPrimary);
 
       return finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 8 });
     };
@@ -852,6 +1728,7 @@ export class ProceduralTextures {
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const tex of this.ownedTextures) {
       tex.dispose();
     }

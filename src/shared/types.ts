@@ -4,6 +4,10 @@ export type RoadKind = 'primary' | 'secondary' | 'tertiary' | 'residential';
 
 export type BuildingKind = 'commercial' | 'residential' | 'civic' | 'landmark' | 'market';
 
+export type BuildingCategory = 'house_tin' | 'compound' | 'shop_mid' | 'tower' | 'institution';
+
+export type RoofType = 'gable' | 'hip' | 'flat';
+
 export type VehicleId = 'zem125' | 'dr160' | 'trail150' | 'taxi' | 'prado';
 
 export type VehicleCategory = 'moto' | 'car';
@@ -126,6 +130,66 @@ export interface MapRoadGraph {
   edges: MapRoadGraphEdge[];
 }
 
+export interface MapTileMeta {
+  row: number;
+  col: number;
+  file?: string;
+  count: number;
+  bytes: number;
+}
+
+export interface MapTilesManifest {
+  version: 1;
+  source: 'overture';
+  release: string;
+  cols: number;
+  rows: number;
+  baseUrl: string;
+  overridesUrl: string;
+  totalBuildings: number;
+  tiles: MapTileMeta[];
+}
+
+export interface CompactOvertureBuilding {
+  id?: string;
+  fp: number[];
+  c?: Vec2Tuple;
+  h: number;
+  cat: BuildingCategory;
+  rt: RoofType;
+  wc: string;
+  rc: string;
+  cw?: 1;
+  n?: string;
+}
+
+export interface BuildingTileFile {
+  v: 1;
+  row: number;
+  col: number;
+  b: CompactOvertureBuilding[];
+}
+
+export interface BuildingOverrideEntry {
+  overtureId: string;
+  label: string;
+  modelUrl: string | null;
+  position: Vec2Tuple;
+  lat: number;
+  lon: number;
+  offsetY: number;
+  rotationY: number;
+  scale: number;
+  footprintRadius: number;
+  colliderRadius?: number;
+  allowNearMonument?: boolean;
+}
+
+export interface BuildingOverridesFile {
+  version: 1;
+  overrides: BuildingOverrideEntry[];
+}
+
 export interface MapData {
   version: 1;
   source: 'osm' | 'fallback';
@@ -148,6 +212,7 @@ export interface MapData {
   landmarks: MapLandmark[];
   monuments: MapMonument[];
   roadGraph: MapRoadGraph;
+  tilesManifest?: MapTilesManifest;
   stats: {
     roadCount: number;
     buildingCount: number;
@@ -261,6 +326,7 @@ export interface GameHudSnapshot {
   mode: GameMode;
   phase: GamePhase;
   activeInterior: InteriorId | null;
+  isOnFoot?: boolean;
   speedKmh: number;
   rpmNormalized: number;
   nitroNormalized: number;

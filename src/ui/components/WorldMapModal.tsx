@@ -494,6 +494,7 @@ export function WorldMapModal({
   };
 
   const canTeleport = mode === 'career';
+  const buildingCount = mapData.tilesManifest?.totalBuildings ?? mapData.stats.buildingCount;
 
   return (
     <div
@@ -512,11 +513,16 @@ export function WorldMapModal({
           </div>
           <div>
             <h2 className="font-display text-base font-extrabold tracking-tight text-white sm:text-lg">
-              Carte de Lomé • {mapData.source === 'osm' ? 'OpenStreetMap Réel' : 'Plan Lomé'}
+              Carte de Lomé •{' '}
+              {mapData.tilesManifest
+                ? 'OpenStreetMap + Overture Maps'
+                : mapData.source === 'osm'
+                  ? 'OpenStreetMap Réel'
+                  : 'Plan Lomé'}
             </h2>
             <p className="text-[11px] text-slate-400">
-              {mapData.stats.roadCount} rues • {mapData.stats.buildingCount} bâtiments • Glissez
-              pour explorer
+              {mapData.stats.roadCount.toLocaleString('fr-FR')} rues •{' '}
+              {buildingCount.toLocaleString('fr-FR')} bâtiments • Glissez pour explorer
             </p>
           </div>
         </div>
@@ -625,8 +631,8 @@ export function WorldMapModal({
           {/* Attribution légale discrète */}
           <div className="pointer-events-none absolute right-2 bottom-2 left-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300/80">
             <span className="rounded bg-slate-950/75 px-2 py-0.5">
-              © OpenStreetMap contributors
-              {satelliteEnabled ? ' • © Esri, Maxar, Earthstar Geographics' : ''}
+              © OpenStreetMap contributors • Overture Maps Foundation • Textures Poly Haven (CC0) •
+              Satellite Esri{satelliteEnabled ? ' (Maxar, Earthstar Geographics)' : ''}
             </span>
           </div>
         </div>

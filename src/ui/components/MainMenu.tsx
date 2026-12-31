@@ -64,6 +64,7 @@ export function MainMenu({
   const [nicknameError, setNicknameError] = useState<string | null>(null);
 
   const activeVehicle = VEHICLES[save.selectedVehicleId];
+  const buildingCount = mapData.tilesManifest?.totalBuildings ?? mapData.stats.buildingCount;
 
   const commitNickname = () => {
     const err = onUpdateNickname(nicknameDraft);
@@ -130,13 +131,18 @@ export function MainMenu({
             </div>
           </div>
 
-          {/* Badge carte OSM */}
+          {/* Badge carte OSM / Overture */}
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-slate-100">
               <Compass className="h-3.5 w-3.5 text-yellow-300" />
               <span>
-                {mapData.source === 'osm' ? 'Lomé OSM' : 'Lomé'} • {mapData.stats.roadCount} rues •{' '}
-                {mapData.stats.buildingCount} bâtiments
+                {mapData.tilesManifest
+                  ? 'Lomé OSM + Overture'
+                  : mapData.source === 'osm'
+                    ? 'Lomé OSM'
+                    : 'Lomé'}{' '}
+                • {mapData.stats.roadCount.toLocaleString('fr-FR')} rues •{' '}
+                {buildingCount.toLocaleString('fr-FR')} bâtiments
               </span>
             </span>
           </div>
@@ -312,6 +318,12 @@ export function MainMenu({
             <kbd className="rounded bg-white/10 px-1 py-0.5 font-numeric text-[10px]">M</kbd>{' '}
             Carte
           </div>
+
+          {/* Crédits sources cartographiques & textures CC0 */}
+          <p className="text-[10px] leading-relaxed text-slate-400">
+            Données : © OpenStreetMap contributors • Overture Maps Foundation • Textures Poly
+            Haven (CC0) • Satellite Esri
+          </p>
         </div>
       </section>
     </div>

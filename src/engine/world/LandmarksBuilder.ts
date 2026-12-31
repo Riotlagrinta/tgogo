@@ -184,7 +184,8 @@ export class LandmarksBuilder {
         mat.name === 'headlight_emissive' ||
         mat.name === 'lamp_emissive' ||
         mat.name === 'flame_emissive' ||
-        mat.emissiveIntensity > 0.01
+        mat.name.includes('emissive') ||
+        (mat.emissive.getHex() !== 0x000000 && mat.emissiveIntensity > 0.01)
       ) {
         const cloned = registry.trackMaterial(mat.clone());
         if (mat.name === 'flame_emissive') {
@@ -878,14 +879,14 @@ export class LandmarksBuilder {
     disc.position.y = 0.05;
     portalGroup.add(disc);
 
-    // Faisceau lumineux vertical très doux (opacité ~0.14 pour ne jamais gêner la vue)
-    const beamGeo = registry.trackGeometry(new THREE.CylinderGeometry(2.6, 3.0, 12, 18, 1, true));
-    beamGeo.translate(0, 6, 0);
+    // Faisceau lumineux vertical très doux (compact et subtil pour ne jamais gêner la vue)
+    const beamGeo = registry.trackGeometry(new THREE.CylinderGeometry(2.5, 2.9, 6.0, 18, 1, true));
+    beamGeo.translate(0, 3.0, 0);
     const beamMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({
         color: accent,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.09,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -894,19 +895,24 @@ export class LandmarksBuilder {
     const beam = new THREE.Mesh(beamGeo, beamMat);
     portalGroup.add(beam);
 
-    // Panneau flottant lisible des deux côtés
+    // Panneau flottant lisible des deux côtés (2 faces FrontSide dos à dos : jamais de texte inversé)
     const signGroup = new THREE.Group();
-    const baseY = 5.4;
+    const baseY = 6.0;
     signGroup.position.set(0, baseY, 0);
     const tex = textures.getSignTexture(lm.name, 'ENTRER [E]', lm.accentColor, '#0F172A');
     const signMat = registry.trackMaterial(
       new THREE.MeshBasicMaterial({
         map: tex,
-        side: THREE.DoubleSide,
+        side: THREE.FrontSide,
       })
     );
-    const signPlane = new THREE.Mesh(registry.trackGeometry(new THREE.PlaneGeometry(5.6, 1.75)), signMat);
-    signGroup.add(signPlane);
+    const signGeo = registry.trackGeometry(new THREE.PlaneGeometry(4.6, 1.4));
+    const signFront = new THREE.Mesh(signGeo, signMat);
+    signFront.position.z = 0.03;
+    const signBack = new THREE.Mesh(signGeo, signMat);
+    signBack.position.z = -0.03;
+    signBack.rotation.y = Math.PI;
+    signGroup.add(signFront, signBack);
     portalGroup.add(signGroup);
 
     this.group.add(portalGroup);

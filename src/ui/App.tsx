@@ -177,7 +177,9 @@ export function App() {
     const engine = new TgogoEngine(container, mapData, saveRef.current, {
       onHudUpdate: (snapshot) => {
         setHud(snapshot);
-        if (
+        if (typeof snapshot.isOnFoot === 'boolean') {
+          setIsOnFootOutdoor(snapshot.isOnFoot);
+        } else if (
           snapshot.phase === 'interior' ||
           snapshot.phase === 'menu' ||
           snapshot.speedKmh > 2
@@ -577,6 +579,7 @@ export function App() {
         satelliteEnabled={save.settings.satelliteOverlay}
         onToggleSatellite={handleToggleSatellite}
         onTeleportToLandmark={(landmarkId) => {
+          setIsOnFootOutdoor(false);
           engineRef.current?.teleportNearLandmark(landmarkId);
         }}
         onClose={() => setWorldMapOpen(false)}

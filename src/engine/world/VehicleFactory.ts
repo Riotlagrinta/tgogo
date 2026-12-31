@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OUTFITS, VEHICLES } from '../../shared/catalog';
 import type { OutfitId, VehicleCategory, VehicleId } from '../../shared/types';
 import { DisposableRegistry } from '../DisposableRegistry';
 import { createVolumetricConeMaterial } from '../graphics/VolumetricAndPostFx';
 import type { ProceduralTextures } from './ProceduralTextures';
+
+export type BikeRiderStyle = 'zem' | 'sport' | 'trail';
 
 export interface CharacterRig {
   readonly root: THREE.Group;
@@ -14,8 +17,13 @@ export interface CharacterRig {
   readonly rightLeg: THREE.Object3D;
   setOutfit(outfitId: OutfitId): void;
   animateWalk(phase: number, speedNorm: number): void;
-  setSeatedPose(seated: boolean): void;
+  setSeatedPose(seated: boolean, bikeStyle?: BikeRiderStyle): void;
   dispose(): void;
+}
+
+export interface TrafficVehicleGeometries {
+  readonly bodyGeo: THREE.BufferGeometry | null;
+  readonly detailGeo: THREE.BufferGeometry | null;
 }
 
 export interface VehicleRig {
@@ -37,6 +45,7 @@ export interface VehicleRig {
 
 const gltfLoader = new GLTFLoader();
 const glbPromiseCache = new Map<string, Promise<THREE.Group | null>>();
+const trafficGeoPromiseCache = new Map<string, Promise<TrafficVehicleGeometries | null>>();
 
 const VEHICLE_GLB_CONFIG: Record<
   VehicleId,
@@ -71,6 +80,135 @@ export async function tryLoadCustomGlb(url: string): Promise<THREE.Group | null>
     .then((gltf) => gltf.scene)
     .catch(() => null);
   glbPromiseCache.set(url, promise);
+  return promise;
+}
+
+function normalizeGeometryForTraffic(
+  source: THREE.BufferGeometry,
+  worldMatrix: THREE.Matrix4,
+  vertexColor?: THREE.Color
+): THREE.BufferGeometry {
+  const cloned = source.index ? source.toNonIndexed() : source.clone();
+  cloned.applyMatrix4(worldMatrix);
+  if (!cloned.getAttribute('normal')) {
+    cloned.computeVertexNormals();
+  }
+
+  const posAttr = cloned.getAttribute('position');
+  const normAttr = cloned.getAttribute('normal');
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', posAttr.clone());
+  if (normAttr) {
+    out.setAttribute('normal', normAttr.clone());
+  } else {
+    out.computeVertexNormals();
+  }
+
+  if (vertexColor) {
+    const count = posAttr.count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      colors[i * 3] = vertexColor.r;
+      colors[i * 3 + 1] = vertexColor.g;
+      colors[i * 3 + 2] = vertexColor.b;
+    }
+    out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
+  cloned.dispose();
+  return out;
+}
+
+function extractMaterialColor(mat: THREE.Material): THREE.Color {
+  if (
+    mat instanceof THREE.MeshStandardMaterial ||
+    mat instanceof THREE.MeshPhysicalMaterial ||
+    mat instanceof THREE.MeshBasicMaterial ||
+    mat instanceof THREE.MeshLambertMaterial ||
+    mat instanceof THREE.MeshPhongMaterial
+  ) {
+    return mat.color.clone();
+  }
+  return new THREE.Color(0x2b3445);
+}
+
+/**
+ * Extrait et fusionne les géométries d'un modèle `.glb` Blender (`taxi.glb`, `prado.glb`, `zem125.glb`)
+ * en 2 géométries optimisées pour `InstancedMesh` (`bodyGeo` recolorable + `detailGeo` vertex-colored),
+ * orientation `+Z` vérifiée et semelles de roues calées exactement sur `y = 0`.
+ */
+export async function loadTrafficVehicleGeometries(
+  url: string
+): Promise<TrafficVehicleGeometries | null> {
+  const cached = trafficGeoPromiseCache.get(url);
+  if (cached) {
+    return cached;
+  }
+
+  const promise = tryLoadCustomGlb(url).then((template) => {
+    if (!template) {
+      return null;
+    }
+
+    const clone = template.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.setScalar(1);
+    clone.updateMatrixWorld(true);
+
+    const bbox = new THREE.Box3().setFromObject(clone);
+    const minY = Number.isFinite(bbox.min.y) ? bbox.min.y : 0;
+    if (Math.abs(minY) > 1e-4) {
+      clone.position.y = -minY;
+      clone.updateMatrixWorld(true);
+    }
+
+    const bodyParts: THREE.BufferGeometry[] = [];
+    const detailParts: THREE.BufferGeometry[] = [];
+
+    clone.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || !(node.geometry instanceof THREE.BufferGeometry)) {
+        return;
+      }
+      const primaryMat = Array.isArray(node.material) ? node.material[0] : node.material;
+      if (!(primaryMat instanceof THREE.Material)) {
+        return;
+      }
+      const lowerName = primaryMat.name.toLowerCase();
+      const isPaint = lowerName === 'paint_primary' || lowerName.includes('paint');
+
+      if (isPaint) {
+        bodyParts.push(normalizeGeometryForTraffic(node.geometry, node.matrixWorld));
+      } else {
+        const col = extractMaterialColor(primaryMat);
+        detailParts.push(normalizeGeometryForTraffic(node.geometry, node.matrixWorld, col));
+      }
+    });
+
+    const mergeAndDispose = (list: THREE.BufferGeometry[]): THREE.BufferGeometry | null => {
+      if (list.length === 0) {
+        return null;
+      }
+      const merged = mergeGeometries(list, false);
+      for (const g of list) {
+        g.dispose();
+      }
+      if (merged) {
+        merged.computeBoundingSphere();
+      }
+      return merged;
+    };
+
+    const bodyGeo = mergeAndDispose(bodyParts);
+    const detailGeo = mergeAndDispose(detailParts);
+
+    if (!bodyGeo && !detailGeo) {
+      return null;
+    }
+    return { bodyGeo, detailGeo };
+  });
+
+  trafficGeoPromiseCache.set(url, promise);
   return promise;
 }
 
@@ -184,36 +322,56 @@ export function createCharacterMesh(
   hairCap.position.y = 0.02;
   headGroup.add(hairCap);
 
-  // Bras gauche & droit (pivots à l'épaule)
-  const armGeo = registry.trackGeometry(new THREE.BoxGeometry(0.13, 0.48, 0.13));
-  armGeo.translate(0, -0.22, 0);
-  const handGeo = registry.trackGeometry(new THREE.BoxGeometry(0.11, 0.11, 0.11));
-  handGeo.translate(0, -0.48, 0);
+  // Bras gauche & droit articulés (épaule + coude)
+  const upperArmGeo = registry.trackGeometry(new THREE.BoxGeometry(0.13, 0.26, 0.13));
+  upperArmGeo.translate(0, -0.13, 0);
+  const forearmGeo = registry.trackGeometry(new THREE.BoxGeometry(0.11, 0.24, 0.11));
+  forearmGeo.translate(0, -0.12, 0);
+  const handGeo = registry.trackGeometry(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+  handGeo.translate(0, -0.26, 0);
 
   const leftArm = new THREE.Group();
   leftArm.position.set(-0.31, 1.3, 0);
-  leftArm.add(new THREE.Mesh(armGeo, torsoMat), new THREE.Mesh(handGeo, skinMat));
+  leftArm.add(new THREE.Mesh(upperArmGeo, torsoMat));
+  const leftForearm = new THREE.Group();
+  leftForearm.position.set(0, -0.25, 0);
+  leftForearm.add(new THREE.Mesh(forearmGeo, skinMat), new THREE.Mesh(handGeo, skinMat));
+  leftArm.add(leftForearm);
   root.add(leftArm);
 
   const rightArm = new THREE.Group();
   rightArm.position.set(0.31, 1.3, 0);
-  rightArm.add(new THREE.Mesh(armGeo, torsoMat), new THREE.Mesh(handGeo, skinMat));
+  rightArm.add(new THREE.Mesh(upperArmGeo, torsoMat));
+  const rightForearm = new THREE.Group();
+  rightForearm.position.set(0, -0.25, 0);
+  rightForearm.add(new THREE.Mesh(forearmGeo, skinMat), new THREE.Mesh(handGeo, skinMat));
+  rightArm.add(rightForearm);
   root.add(rightArm);
 
-  // Jambes gauche & droite (pivots aux hanches)
-  const legGeo = registry.trackGeometry(new THREE.BoxGeometry(0.16, 0.64, 0.17));
-  legGeo.translate(0, -0.32, 0);
-  const footGeo = registry.trackGeometry(new THREE.BoxGeometry(0.17, 0.12, 0.25));
-  footGeo.translate(0, -0.68, 0.04);
+  // Jambes gauche & droite articulées (hanche/cuisse + genou/tibia)
+  const thighGeo = registry.trackGeometry(new THREE.BoxGeometry(0.16, 0.34, 0.17));
+  thighGeo.translate(0, -0.17, 0);
+  const shinGeo = registry.trackGeometry(new THREE.BoxGeometry(0.14, 0.32, 0.15));
+  shinGeo.translate(0, -0.16, 0);
+  const footGeo = registry.trackGeometry(new THREE.BoxGeometry(0.16, 0.11, 0.24));
+  footGeo.translate(0, -0.34, 0.04);
 
   const leftLeg = new THREE.Group();
   leftLeg.position.set(-0.12, 0.76, 0);
-  leftLeg.add(new THREE.Mesh(legGeo, pantsMat), new THREE.Mesh(footGeo, shoeMat));
+  leftLeg.add(new THREE.Mesh(thighGeo, pantsMat));
+  const leftShin = new THREE.Group();
+  leftShin.position.set(0, -0.34, 0);
+  leftShin.add(new THREE.Mesh(shinGeo, pantsMat), new THREE.Mesh(footGeo, shoeMat));
+  leftLeg.add(leftShin);
   root.add(leftLeg);
 
   const rightLeg = new THREE.Group();
   rightLeg.position.set(0.12, 0.76, 0);
-  rightLeg.add(new THREE.Mesh(legGeo, pantsMat), new THREE.Mesh(footGeo, shoeMat));
+  rightLeg.add(new THREE.Mesh(thighGeo, pantsMat));
+  const rightShin = new THREE.Group();
+  rightShin.position.set(0, -0.34, 0);
+  rightShin.add(new THREE.Mesh(shinGeo, pantsMat), new THREE.Mesh(footGeo, shoeMat));
+  rightLeg.add(rightShin);
   root.add(rightLeg);
 
   // Ombre de contact AO douce sous le piéton (masquée lorsque le pilote est assis sur la moto)
@@ -232,6 +390,7 @@ export function createCharacterMesh(
   root.add(footShadow);
 
   // Références vers le personnage articulé Blender (`character.glb`) chargé en enrichissement progressif
+  // Supporte la nouvelle hiérarchie (ArmL/ForearmL, ThighL/ShinL, AccessoryBag) + fallback anciens noms
   const proceduralCharNodes: THREE.Object3D[] = [
     torsoMesh,
     stripeMesh,
@@ -242,17 +401,23 @@ export function createCharacterMesh(
     leftLeg,
     rightLeg,
   ];
-  let glbLeftArm: THREE.Object3D | null = null;
-  let glbRightArm: THREE.Object3D | null = null;
-  let glbLeftLeg: THREE.Object3D | null = null;
-  let glbRightLeg: THREE.Object3D | null = null;
+  let glbArmL: THREE.Object3D | null = null;
+  let glbForearmL: THREE.Object3D | null = null;
+  let glbArmR: THREE.Object3D | null = null;
+  let glbForearmR: THREE.Object3D | null = null;
+  let glbThighL: THREE.Object3D | null = null;
+  let glbShinL: THREE.Object3D | null = null;
+  let glbThighR: THREE.Object3D | null = null;
+  let glbShinR: THREE.Object3D | null = null;
   let glbHead: THREE.Object3D | null = null;
   let glbHelmet: THREE.Object3D | null = null;
   let glbBoubouSkirt: THREE.Object3D | null = null;
+  let glbAccessoryBag: THREE.Object3D | null = null;
   let glbTorso: THREE.Object3D | null = null;
 
   let currentOutfit: OutfitId = outfitId;
   let isSeated = false;
+  let currentBikeStyle: BikeRiderStyle = 'zem';
   let isCharDisposed = false;
   registry.trackCallback(() => {
     isCharDisposed = true;
@@ -290,88 +455,158 @@ export function createCharacterMesh(
     if (glbBoubouSkirt) {
       glbBoubouSkirt.visible = nextId === 'boubou_royal';
     }
+    if (glbAccessoryBag) {
+      glbAccessoryBag.visible = nextId === 'street_228' || nextId === 'zem_official';
+    }
   };
 
   setOutfit(outfitId);
 
-  const setSeatedPose = (seated: boolean): void => {
+  const setSeatedPose = (seated: boolean, bikeStyle?: BikeRiderStyle): void => {
     isSeated = seated;
+    if (bikeStyle) {
+      currentBikeStyle = bikeStyle;
+    }
     footShadow.visible = !seated;
-    if (seated) {
-      leftLeg.rotation.x = -0.82;
-      rightLeg.rotation.x = -0.82;
-      leftLeg.rotation.z = -0.18;
-      rightLeg.rotation.z = 0.18;
-      leftArm.rotation.x = -0.78;
-      rightArm.rotation.x = -0.78;
-      leftArm.rotation.z = 0.12;
-      rightArm.rotation.z = -0.12;
-      torsoMesh.rotation.x = 0.18;
 
-      if (glbLeftLeg) {
-        glbLeftLeg.rotation.set(-0.82, 0, -0.18);
+    if (seated) {
+      // Paramètres cinématiques par style de moto : genoux pliés ~75°, cuisses enserrant le réservoir, mains au guidon
+      const pose =
+        currentBikeStyle === 'sport'
+          ? {
+              torsoPitch: 0.36,
+              thighX: -1.18,
+              thighY: 0.14,
+              thighZ: 0.2,
+              shinX: 1.44,
+              armX: -1.06,
+              armZ: 0.14,
+              forearmX: -0.42,
+            }
+          : currentBikeStyle === 'trail'
+            ? {
+                torsoPitch: 0.12,
+                thighX: -0.98,
+                thighY: 0.2,
+                thighZ: 0.26,
+                shinX: 1.22,
+                armX: -0.82,
+                armZ: 0.18,
+                forearmX: -0.32,
+              }
+            : {
+                // 'zem' (Zemidjan 125)
+                torsoPitch: 0.2,
+                thighX: -1.08,
+                thighY: 0.16,
+                thighZ: 0.22,
+                shinX: 1.32,
+                armX: -0.92,
+                armZ: 0.14,
+                forearmX: -0.36,
+              };
+
+      // Rig procédural articulé
+      leftLeg.rotation.set(pose.thighX, pose.thighY, -pose.thighZ);
+      rightLeg.rotation.set(pose.thighX, -pose.thighY, pose.thighZ);
+      leftShin.rotation.set(pose.shinX, 0, 0);
+      rightShin.rotation.set(pose.shinX, 0, 0);
+      leftArm.rotation.set(pose.armX, 0, pose.armZ);
+      rightArm.rotation.set(pose.armX, 0, -pose.armZ);
+      leftForearm.rotation.set(pose.forearmX, 0, 0);
+      rightForearm.rotation.set(pose.forearmX, 0, 0);
+      torsoMesh.rotation.set(pose.torsoPitch, 0, 0);
+
+      // Rig Blender GLB articulé (`ThighL/ShinL`, `ArmL/ForearmL`, `Torso`)
+      if (glbThighL) {
+        glbThighL.rotation.set(pose.thighX, pose.thighY, -pose.thighZ);
       }
-      if (glbRightLeg) {
-        glbRightLeg.rotation.set(-0.82, 0, 0.18);
+      if (glbThighR) {
+        glbThighR.rotation.set(pose.thighX, -pose.thighY, pose.thighZ);
       }
-      if (glbLeftArm) {
-        glbLeftArm.rotation.set(-0.78, 0, 0.12);
+      if (glbShinL) {
+        glbShinL.rotation.set(pose.shinX, 0, 0);
       }
-      if (glbRightArm) {
-        glbRightArm.rotation.set(-0.78, 0, -0.12);
+      if (glbShinR) {
+        glbShinR.rotation.set(pose.shinX, 0, 0);
+      }
+      if (glbArmL) {
+        glbArmL.rotation.set(pose.armX, 0, pose.armZ);
+      }
+      if (glbArmR) {
+        glbArmR.rotation.set(pose.armX, 0, -pose.armZ);
+      }
+      if (glbForearmL) {
+        glbForearmL.rotation.set(pose.forearmX, 0, 0);
+      }
+      if (glbForearmR) {
+        glbForearmR.rotation.set(pose.forearmX, 0, 0);
       }
       if (glbTorso) {
-        glbTorso.rotation.x = 0.16;
+        glbTorso.rotation.set(pose.torsoPitch, 0, 0);
       }
     } else {
       leftLeg.rotation.set(0, 0, 0);
       rightLeg.rotation.set(0, 0, 0);
+      leftShin.rotation.set(0, 0, 0);
+      rightShin.rotation.set(0, 0, 0);
       leftArm.rotation.set(0, 0, 0);
       rightArm.rotation.set(0, 0, 0);
-      torsoMesh.rotation.x = 0;
+      leftForearm.rotation.set(0, 0, 0);
+      rightForearm.rotation.set(0, 0, 0);
+      torsoMesh.rotation.set(0, 0, 0);
 
-      if (glbLeftLeg) {
-        glbLeftLeg.rotation.set(0, 0, 0);
-      }
-      if (glbRightLeg) {
-        glbRightLeg.rotation.set(0, 0, 0);
-      }
-      if (glbLeftArm) {
-        glbLeftArm.rotation.set(0, 0, 0);
-      }
-      if (glbRightArm) {
-        glbRightArm.rotation.set(0, 0, 0);
-      }
-      if (glbTorso) {
-        glbTorso.rotation.x = 0;
-      }
+      if (glbThighL) glbThighL.rotation.set(0, 0, 0);
+      if (glbThighR) glbThighR.rotation.set(0, 0, 0);
+      if (glbShinL) glbShinL.rotation.set(0, 0, 0);
+      if (glbShinR) glbShinR.rotation.set(0, 0, 0);
+      if (glbArmL) glbArmL.rotation.set(0, 0, 0);
+      if (glbArmR) glbArmR.rotation.set(0, 0, 0);
+      if (glbForearmL) glbForearmL.rotation.set(0, 0, 0);
+      if (glbForearmR) glbForearmR.rotation.set(0, 0, 0);
+      if (glbTorso) glbTorso.rotation.set(0, 0, 0);
     }
   };
 
   const animateWalk = (phase: number, speedNorm: number): void => {
-    const amp = Math.min(1, Math.max(0, speedNorm)) * 0.65;
+    const s = Math.min(1, Math.max(0, speedNorm));
+    const amp = s * 0.68;
     const legSwing = Math.sin(phase) * amp;
-    const armSwing = -Math.sin(phase) * amp * 0.8;
+    const armSwing = -Math.sin(phase) * amp * 0.85;
 
-    leftLeg.rotation.x = legSwing;
-    rightLeg.rotation.x = -legSwing;
-    leftArm.rotation.x = armSwing;
-    rightArm.rotation.x = -armSwing;
+    // Genoux : flexion naturelle vers l'arrière (>= 0 uniquement !)
+    const leftKneeBend = Math.max(0, -Math.sin(phase - 0.5)) * 0.92 * s;
+    const rightKneeBend = Math.max(0, Math.sin(phase - 0.5)) * 0.92 * s;
 
-    if (glbLeftLeg) {
-      glbLeftLeg.rotation.x = legSwing;
-    }
-    if (glbRightLeg) {
-      glbRightLeg.rotation.x = -legSwing;
-    }
-    if (glbLeftArm) {
-      glbLeftArm.rotation.x = armSwing;
-    }
-    if (glbRightArm) {
-      glbRightArm.rotation.x = -armSwing;
-    }
+    // Coudes : flexion naturelle vers l'avant (<= 0 uniquement !)
+    const leftElbowBend = -0.14 * s - Math.max(0, Math.sin(phase)) * 0.52 * s;
+    const rightElbowBend = -0.14 * s - Math.max(0, -Math.sin(phase)) * 0.52 * s;
 
-    root.position.y = Math.abs(Math.sin(phase)) * 0.04 * speedNorm;
+    // Contre-rotation du buste & léger penchant vers l'avant en course
+    const torsoTwist = Math.sin(phase) * 0.11 * s;
+    const torsoLean = 0.06 * s;
+
+    leftLeg.rotation.set(legSwing, 0, 0);
+    rightLeg.rotation.set(-legSwing, 0, 0);
+    leftShin.rotation.set(leftKneeBend, 0, 0);
+    rightShin.rotation.set(rightKneeBend, 0, 0);
+    leftArm.rotation.set(armSwing, 0, 0);
+    rightArm.rotation.set(-armSwing, 0, 0);
+    leftForearm.rotation.set(leftElbowBend, 0, 0);
+    rightForearm.rotation.set(rightElbowBend, 0, 0);
+    torsoMesh.rotation.set(torsoLean, torsoTwist, 0);
+
+    if (glbThighL) glbThighL.rotation.set(legSwing, 0, 0);
+    if (glbThighR) glbThighR.rotation.set(-legSwing, 0, 0);
+    if (glbShinL) glbShinL.rotation.set(leftKneeBend, 0, 0);
+    if (glbShinR) glbShinR.rotation.set(rightKneeBend, 0, 0);
+    if (glbArmL) glbArmL.rotation.set(armSwing, 0, 0);
+    if (glbArmR) glbArmR.rotation.set(-armSwing, 0, 0);
+    if (glbForearmL) glbForearmL.rotation.set(leftElbowBend, 0, 0);
+    if (glbForearmR) glbForearmR.rotation.set(rightElbowBend, 0, 0);
+    if (glbTorso) glbTorso.rotation.set(torsoLean, torsoTwist, 0);
+
+    root.position.y = Math.abs(Math.sin(phase)) * 0.045 * s;
   };
 
   // Enrichissement progressif avec le personnage articulé Blender (`public/models/character.glb`)
@@ -406,17 +641,43 @@ export function createCharacterMesh(
 
     glbChar.traverse((node) => {
       switch (node.name) {
+        // Nouvelle hiérarchie articulée
+        case 'ArmL':
+          glbArmL = node;
+          break;
+        case 'ForearmL':
+          glbForearmL = node;
+          break;
+        case 'ArmR':
+          glbArmR = node;
+          break;
+        case 'ForearmR':
+          glbForearmR = node;
+          break;
+        case 'ThighL':
+          glbThighL = node;
+          break;
+        case 'ShinL':
+          glbShinL = node;
+          break;
+        case 'ThighR':
+          glbThighR = node;
+          break;
+        case 'ShinR':
+          glbShinR = node;
+          break;
+        // Fallback anciens noms (100 % rétro-compatible)
         case 'LeftArm':
-          glbLeftArm = node;
+          if (!glbArmL) glbArmL = node;
           break;
         case 'RightArm':
-          glbRightArm = node;
+          if (!glbArmR) glbArmR = node;
           break;
         case 'LeftLeg':
-          glbLeftLeg = node;
+          if (!glbThighL) glbThighL = node;
           break;
         case 'RightLeg':
-          glbRightLeg = node;
+          if (!glbThighR) glbThighR = node;
           break;
         case 'Head':
           glbHead = node;
@@ -426,6 +687,9 @@ export function createCharacterMesh(
           break;
         case 'BoubouSkirt':
           glbBoubouSkirt = node;
+          break;
+        case 'AccessoryBag':
+          glbAccessoryBag = node;
           break;
         case 'Torso':
           glbTorso = node;
@@ -453,7 +717,7 @@ export function createCharacterMesh(
 
     // Ré-applique immédiatement la tenue et la pose courante (ex. pilote déjà assis sur sa moto)
     setOutfit(currentOutfit);
-    setSeatedPose(isSeated);
+    setSeatedPose(isSeated, currentBikeStyle);
   });
 
   return {
@@ -805,8 +1069,9 @@ export function createVehicleMesh(
     riderPivot.position.set(0, isTrail ? 0.34 : 0.24, -0.22);
     bodyGroup.add(riderPivot);
 
+    const bikeStyle: BikeRiderStyle = isSport ? 'sport' : isTrail ? 'trail' : 'zem';
     riderCharacter = createCharacterMesh(outfitId, textures);
-    riderCharacter.setSeatedPose(true);
+    riderCharacter.setSeatedPose(true, bikeStyle);
     riderPivot.add(riderCharacter.root);
     registry.trackCallback(() => riderCharacter?.dispose());
   } else {

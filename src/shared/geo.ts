@@ -70,6 +70,10 @@ export function tileXYToLatLon(tx: number, ty: number, zoom: number): { lat: num
   return { lat, lon };
 }
 
+/** Dimensions par défaut de la grille de tuiles Overture Maps (6×6 = 36 tuiles). */
+export const TILE_GRID_COLS = 6;
+export const TILE_GRID_ROWS = 6;
+
 /**
  * Calcule l'indice de chunk spatial (0..cols*rows-1, soit 0..15 par défaut pour une grille 4×4)
  * afin d'optimiser le culling/LOD des bâtiments 3D.
@@ -88,6 +92,26 @@ export function computeChunkIndex(
   const col = Math.max(0, Math.min(cols - 1, Math.floor(normX * cols)));
   const row = Math.max(0, Math.min(rows - 1, Math.floor(normZ * rows)));
   return row * cols + col;
+}
+
+/**
+ * Convertit des coordonnées locales monde (x, z) en coordonnées de tuile Overture (row, col, key).
+ * Par défaut sur une grille 6×6 couvrant `MAP_BOUNDS` (`key = "tile_${row}_${col}"`).
+ */
+export function worldToTileCoords(
+  x: number,
+  z: number,
+  bounds: MapBounds = MAP_BOUNDS,
+  cols = TILE_GRID_COLS,
+  rows = TILE_GRID_ROWS
+): { row: number; col: number; key: string } {
+  const spanX = bounds.maxX - bounds.minX;
+  const spanZ = bounds.maxZ - bounds.minZ;
+  const normX = spanX > 0 ? (x - bounds.minX) / spanX : 0;
+  const normZ = spanZ > 0 ? (z - bounds.minZ) / spanZ : 0;
+  const col = Math.max(0, Math.min(cols - 1, Math.floor(normX * cols)));
+  const row = Math.max(0, Math.min(rows - 1, Math.floor(normZ * rows)));
+  return { row, col, key: `tile_${row}_${col}` };
 }
 
 /**
