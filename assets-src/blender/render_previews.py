@@ -25,7 +25,8 @@ from mathutils import Euler, Vector
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 MODELS_DIR = os.path.join(PROJECT_ROOT, "public", "models")
-PREVIEW_DIR = r"C:\Users\LENOVO\.gemini\antigravity\brain\5dffb251-daff-4c56-b3ef-deb6d4c6b4b1\scratch\blender_previews"
+BRAIN_DIR = r"C:\Users\LENOVO\.gemini\antigravity\brain\5dffb251-daff-4c56-b3ef-deb6d4c6b4b1"
+PREVIEW_DIR = os.path.join(BRAIN_DIR, "scratch", "blender_previews")
 
 
 def setup_studio(res_x: int, res_y: int, samples: int = 16) -> bpy.types.Object:
@@ -146,6 +147,7 @@ def render_glb_tile(
     elev_deg: float,
     dist_mult: float = 2.45,
     hide_nodes: Sequence[str] = (),
+    pose_rotations_deg: Optional[Dict[str, Tuple[float, float, float]]] = None,
     samples: int = 16,
     audit: bool = False,
 ) -> Optional[Dict[str, object]]:
@@ -153,6 +155,7 @@ def render_glb_tile(
     bpy.ops.import_scene.gltf(filepath=glb_path)
 
     imported = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    all_imported = [o for o in bpy.context.scene.objects if o.type in ("MESH", "EMPTY")]
 
     audit_info: Optional[Dict[str, object]] = None
     if audit:
@@ -163,7 +166,16 @@ def render_glb_tile(
         all_mats = set()
         g_min = Vector((float("inf"), float("inf"), float("inf")))
         g_max = Vector((float("-inf"), float("-inf"), float("-inf")))
-        for o in imported:
+        for o in all_imported:
+            wp = o.matrix_world.translation
+            if o.type == "EMPTY":
+                nodes_map[o.name] = {
+                    "type": "EMPTY",
+                    "parent": o.parent.name if o.parent else None,
+                    "local_pivot": [round(o.location.x, 4), round(o.location.y, 4), round(o.location.z, 4)],
+                    "world_pivot": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
+                }
+                continue
             eo = o.evaluated_get(depsgraph)
             me = eo.to_mesh()
             me.calc_loop_triangles()
@@ -182,15 +194,11 @@ def render_glb_tile(
             for m in o.data.materials:
                 if m is not None:
                     all_mats.add(m.name)
-            wp = o.matrix_world.translation
             nodes_map[o.name] = {
                 "tris": tris,
-                "pivot": [round(wp.x, 3), round(wp.y, 3), round(wp.z, 3)],
-                "bbox_center": [
-                    round((omin.x + omax.x) * 0.5, 3),
-                    round((omin.y + omax.y) * 0.5, 3),
-                    round((omin.z + omax.z) * 0.5, 3),
-                ],
+                "parent": o.parent.name if o.parent else None,
+                "local_pivot": [round(o.location.x, 4), round(o.location.y, 4), round(o.location.z, 4)],
+                "world_pivot": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
                 "z_min": round(omin.z, 4),
             }
         audit_info = {
@@ -207,6 +215,15 @@ def render_glb_tile(
         if o.name in hide_nodes:
             o.hide_render = True
             o.hide_viewport = True
+
+    # Pose articulée optionnelle pour vérifier les pivots coudes/genoux/hanches
+    if pose_rotations_deg:
+        for o in all_imported:
+            if o.name in pose_rotations_deg:
+                rx, ry, rz = pose_rotations_deg[o.name]
+                o.rotation_mode = "XYZ"
+                o.rotation_euler = Euler((math.radians(rx), math.radians(ry), math.radians(rz)), "XYZ")
+        bpy.context.view_layer.update()
 
     mn, mx = compute_imported_bounds(imported)
     center = (mn + mx) * 0.5
@@ -266,67 +283,116 @@ def stitch_contact_sheet(
 
 def main() -> None:
     os.makedirs(PREVIEW_DIR, exist_ok=True)
+    os.makedirs(BRAIN_DIR, exist_ok=True)
     tmp_dir = os.path.join(PREVIEW_DIR, "_tiles")
     os.makedirs(tmp_dir, exist_ok=True)
 
+    only_mode = ""
+    if "--" in sys.argv:
+        extra = sys.argv[sys.argv.index("--") + 1 :]
+        if "--only" in extra:
+            idx = extra.index("--only")
+            if idx + 1 < len(extra):
+                only_mode = extra[idx + 1].strip().lower()
+
     full_audit: Dict[str, object] = {}
 
-    # 1. Planche Véhicules (5 colonnes x 2 lignes : 3/4 avant + 3/4 arrière)
-    vehicles = ["zem125.glb", "dr160.glb", "trail150.glb", "taxi.glb", "prado.glb"]
-    veh_tiles_front: List[str] = []
-    veh_tiles_rear: List[str] = []
-    for v in vehicles:
-        glb = os.path.join(MODELS_DIR, v)
-        pf = os.path.join(tmp_dir, f"{v}_f.png")
-        pr = os.path.join(tmp_dir, f"{v}_r.png")
-        info = render_glb_tile(glb, pf, 480, 380, azim_deg=38.0, elev_deg=20.0, dist_mult=2.25, samples=14, audit=True)
-        full_audit[v] = info
-        render_glb_tile(glb, pr, 480, 380, azim_deg=-142.0, elev_deg=20.0, dist_mult=2.25, samples=14, audit=False)
-        veh_tiles_front.append(pf)
-        veh_tiles_rear.append(pr)
+    # 1. Planche Véhicules (uniquement en mode complet)
+    if not only_mode or only_mode == "vehicles":
+        vehicles = ["zem125.glb", "dr160.glb", "trail150.glb", "taxi.glb", "prado.glb"]
+        veh_tiles_front: List[str] = []
+        veh_tiles_rear: List[str] = []
+        for v in vehicles:
+            glb = os.path.join(MODELS_DIR, v)
+            pf = os.path.join(tmp_dir, f"{v}_f.png")
+            pr = os.path.join(tmp_dir, f"{v}_r.png")
+            info = render_glb_tile(glb, pf, 480, 380, azim_deg=38.0, elev_deg=20.0, dist_mult=2.25, samples=14, audit=True)
+            full_audit[v] = info
+            render_glb_tile(glb, pr, 480, 380, azim_deg=-142.0, elev_deg=20.0, dist_mult=2.25, samples=14, audit=False)
+            veh_tiles_front.append(pf)
+            veh_tiles_rear.append(pr)
 
-    vehicles_sheet = os.path.join(PREVIEW_DIR, "contact_vehicles.png")
-    stitch_contact_sheet(veh_tiles_front + veh_tiles_rear, cols=5, rows=2, out_path=vehicles_sheet)
-    print(f"[PREVIEW] {vehicles_sheet}")
+        vehicles_sheet = os.path.join(PREVIEW_DIR, "contact_vehicles.png")
+        stitch_contact_sheet(veh_tiles_front + veh_tiles_rear, cols=5, rows=2, out_path=vehicles_sheet)
+        print(f"[PREVIEW] {vehicles_sheet}")
 
-    # 2. Planche Personnage (2x2 : face sans casque, dos, avec casque, avec boubou royal)
-    char_glb = os.path.join(MODELS_DIR, "character.glb")
-    char_specs = [
-        ("char_front.png", 26.0, 12.0, ("Helmet", "BoubouSkirt"), True),
-        ("char_back.png", 155.0, 14.0, ("Helmet", "BoubouSkirt"), False),
-        ("char_helmet.png", 32.0, 12.0, ("Head", "BoubouSkirt"), False),
-        ("char_boubou.png", -26.0, 12.0, ("Helmet",), False),
-    ]
-    char_tiles: List[str] = []
-    for fname, az, el, hide, do_audit in char_specs:
-        tp = os.path.join(tmp_dir, fname)
-        info = render_glb_tile(char_glb, tp, 520, 560, azim_deg=az, elev_deg=el, dist_mult=2.68, hide_nodes=hide, samples=16, audit=do_audit)
-        if do_audit and info is not None:
-            full_audit["character.glb"] = info
-        char_tiles.append(tp)
+    # 2. Planche Personnage V2 (2x2 : face 3/4, 3/4 dos, avec casque jet, posture assise moto)
+    if not only_mode or only_mode in ("v2", "character"):
+        char_glb = os.path.join(MODELS_DIR, "character.glb")
+        # En Blender Z-up, avant = -Y :
+        #   - Pour un membre vers -Z, rot_x < 0 le projette vers -Y (avant) !
+        #   - Pour Torso vers +Z, rot_x > 0 le penche vers -Y (avant) !
+        moto_pose = {
+            "Torso": (14.0, 0.0, 0.0),
+            "ArmL": (-54.0, 0.0, -8.0),
+            "ArmR": (-54.0, 0.0, 8.0),
+            "ForearmL": (-24.0, 0.0, 0.0),
+            "ForearmR": (-24.0, 0.0, 0.0),
+            "ThighL": (-72.0, 0.0, 10.0),
+            "ThighR": (-72.0, 0.0, -10.0),
+            "ShinL": (76.0, 0.0, 0.0),
+            "ShinR": (76.0, 0.0, 0.0),
+        }
+        char_specs = [
+            ("char_v2_front.png", 22.0, 8.0, 2.72, ("Helmet", "BoubouSkirt"), None, True),
+            ("char_v2_back.png", 150.0, 10.0, 2.72, ("Helmet", "BoubouSkirt"), None, False),
+            ("char_v2_helmet.png", 30.0, 8.0, 2.68, ("BoubouSkirt",), None, False),
+            ("char_v2_moto.png", 48.0, 12.0, 2.68, ("BoubouSkirt",), moto_pose, False),
+        ]
+        char_tiles: List[str] = []
+        for fname, az, el, dm, hide, pose, do_audit in char_specs:
+            tp = os.path.join(tmp_dir, fname)
+            info = render_glb_tile(
+                char_glb, tp, 560, 620,
+                azim_deg=az, elev_deg=el, dist_mult=dm,
+                hide_nodes=hide, pose_rotations_deg=pose, samples=16, audit=do_audit,
+            )
+            if do_audit and info is not None:
+                full_audit["character.glb"] = info
+            char_tiles.append(tp)
 
-    char_sheet = os.path.join(PREVIEW_DIR, "contact_character.png")
-    stitch_contact_sheet(char_tiles, cols=2, rows=2, out_path=char_sheet)
-    print(f"[PREVIEW] {char_sheet}")
+        char_sheet = os.path.join(BRAIN_DIR, "contact_character_v2.png")
+        stitch_contact_sheet(char_tiles, cols=2, rows=2, out_path=char_sheet)
+        print(f"[PREVIEW] {char_sheet}")
 
-    # 3. Planche Landmarks Lomé (2x2 : vue 3/4 héroïque)
-    landmarks = [
-        ("palais_de_lome.glb", 28.0, 22.0, 2.35),
-        ("maquis_mono.glb", 34.0, 22.0, 2.25),
-        ("grand_marche.glb", 32.0, 24.0, 2.35),
-        ("garage_228.glb", 24.0, 18.0, 2.25),
-    ]
-    lm_tiles: List[str] = []
-    for lname, az, el, dm in landmarks:
-        glb = os.path.join(MODELS_DIR, lname)
-        tp = os.path.join(tmp_dir, f"{lname}.png")
-        info = render_glb_tile(glb, tp, 720, 500, azim_deg=az, elev_deg=el, dist_mult=dm, samples=16, audit=True)
-        full_audit[lname] = info
-        lm_tiles.append(tp)
+    # 3. Planche Cathédrale du Sacré-Cœur de Lomé (2 vues : 3/4 façade héroïque + 3/4 chevet/abside)
+    if not only_mode or only_mode in ("v2", "cathedrale"):
+        cath_glb = os.path.join(MODELS_DIR, "cathedrale_lome.glb")
+        if os.path.exists(cath_glb):
+            c_front = os.path.join(tmp_dir, "cath_front.png")
+            c_rear = os.path.join(tmp_dir, "cath_rear.png")
+            info = render_glb_tile(
+                cath_glb, c_front, 760, 640,
+                azim_deg=30.0, elev_deg=15.0, dist_mult=2.62, samples=16, audit=True,
+            )
+            full_audit["cathedrale_lome.glb"] = info
+            render_glb_tile(
+                cath_glb, c_rear, 760, 640,
+                azim_deg=-138.0, elev_deg=20.0, dist_mult=2.62, samples=16, audit=False,
+            )
+            cath_sheet = os.path.join(BRAIN_DIR, "contact_cathedrale.png")
+            stitch_contact_sheet([c_front, c_rear], cols=2, rows=1, out_path=cath_sheet)
+            print(f"[PREVIEW] {cath_sheet}")
 
-    lm_sheet = os.path.join(PREVIEW_DIR, "contact_landmarks.png")
-    stitch_contact_sheet(lm_tiles, cols=2, rows=2, out_path=lm_sheet)
-    print(f"[PREVIEW] {lm_sheet}")
+    # 4. Planche Landmarks Lomé existants (mode complet uniquement)
+    if not only_mode or only_mode == "landmarks":
+        landmarks = [
+            ("palais_de_lome.glb", 28.0, 22.0, 2.35),
+            ("maquis_mono.glb", 34.0, 22.0, 2.25),
+            ("grand_marche.glb", 32.0, 24.0, 2.35),
+            ("garage_228.glb", 24.0, 18.0, 2.25),
+        ]
+        lm_tiles: List[str] = []
+        for lname, az, el, dm in landmarks:
+            glb = os.path.join(MODELS_DIR, lname)
+            tp = os.path.join(tmp_dir, f"{lname}.png")
+            info = render_glb_tile(glb, tp, 720, 500, azim_deg=az, elev_deg=el, dist_mult=dm, samples=16, audit=True)
+            full_audit[lname] = info
+            lm_tiles.append(tp)
+
+        lm_sheet = os.path.join(PREVIEW_DIR, "contact_landmarks.png")
+        stitch_contact_sheet(lm_tiles, cols=2, rows=2, out_path=lm_sheet)
+        print(f"[PREVIEW] {lm_sheet}")
 
     # Nettoyage des tuiles temporaires & éventuels fichiers probe
     for f in os.listdir(tmp_dir):
@@ -344,7 +410,7 @@ def main() -> None:
             os.remove(pp)
 
     # Sauvegarde du rapport d'audit JSON complet
-    audit_json_path = os.path.join(PREVIEW_DIR, "gltf_audit.json")
+    audit_json_path = os.path.join(PREVIEW_DIR, "gltf_audit_v2.json")
     with open(audit_json_path, "w", encoding="utf-8") as fh:
         json.dump(full_audit, fh, indent=2)
     print(f"[AUDIT_SAVED] {audit_json_path}")

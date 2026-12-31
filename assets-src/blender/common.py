@@ -191,38 +191,53 @@ def create_vehicle_materials(
 def create_character_materials() -> Dict[str, bpy.types.Material]:
     """Crée la palette standard de matériaux nommés pour character.glb."""
     return {
-        "skin": make_material("skin", (0.24, 0.115, 0.058), metallic=0.0, roughness=0.62),
-        "hair": make_material("hair", (0.025, 0.022, 0.020), metallic=0.0, roughness=0.92),
+        "skin": make_material(
+            "skin", (0.21, 0.102, 0.050), metallic=0.0, roughness=0.56, coat=0.05, coat_roughness=0.45
+        ),
+        "lips_tone": make_material("lips_tone", (0.145, 0.064, 0.042), metallic=0.0, roughness=0.46),
+        "hair": make_material("hair", (0.020, 0.018, 0.018), metallic=0.0, roughness=0.90),
         "outfit_primary": make_material(
-            "outfit_primary", (0.95, 0.74, 0.06), metallic=0.0, roughness=0.68
+            "outfit_primary", (0.95, 0.72, 0.06), metallic=0.0, roughness=0.66
         ),
         "outfit_secondary": make_material(
-            "outfit_secondary", (0.11, 0.15, 0.24), metallic=0.0, roughness=0.72
+            "outfit_secondary", (0.08, 0.11, 0.17), metallic=0.04, roughness=0.62
         ),
         "outfit_accent": make_material(
-            "outfit_accent", (0.06, 0.44, 0.18), metallic=0.05, roughness=0.52
+            "outfit_accent", (0.04, 0.44, 0.17), metallic=0.04, roughness=0.48
         ),
-        "pants": make_material("pants", (0.08, 0.12, 0.22), metallic=0.0, roughness=0.82),
-        "shoes": make_material("shoes", (0.065, 0.07, 0.08), metallic=0.05, roughness=0.68),
-        "shoe_sole": make_material("shoe_sole", (0.88, 0.88, 0.86), metallic=0.0, roughness=0.78),
+        "pants": make_material("pants", (0.075, 0.105, 0.185), metallic=0.0, roughness=0.80),
+        "shoes": make_material(
+            "shoes", (0.055, 0.060, 0.072), metallic=0.06, roughness=0.52, coat=0.15, coat_roughness=0.30
+        ),
+        "shoe_sole": make_material("shoe_sole", (0.92, 0.91, 0.88), metallic=0.0, roughness=0.74),
+        "bag_fabric": make_material("bag_fabric", (0.095, 0.105, 0.125), metallic=0.04, roughness=0.82),
         "helmet_shell": make_material(
             "helmet_shell",
             (0.94, 0.72, 0.06),
-            metallic=0.25,
-            roughness=0.18,
-            coat=0.90,
-            coat_roughness=0.05,
+            metallic=0.28,
+            roughness=0.15,
+            coat=0.95,
+            coat_roughness=0.04,
         ),
         "helmet_visor": make_material(
             "helmet_visor",
-            (0.025, 0.035, 0.055),
-            metallic=0.65,
-            roughness=0.06,
+            (0.022, 0.032, 0.052),
+            metallic=0.72,
+            roughness=0.05,
             coat=1.0,
-            coat_roughness=0.03,
+            coat_roughness=0.02,
         ),
-        "eye_white": make_material("eye_white", (0.90, 0.89, 0.86), metallic=0.0, roughness=0.25),
-        "eye_dark": make_material("eye_dark", (0.02, 0.015, 0.015), metallic=0.0, roughness=0.12),
+        "sunglasses_lens": make_material(
+            "sunglasses_lens",
+            (0.024, 0.028, 0.040),
+            metallic=0.76,
+            roughness=0.05,
+            coat=1.0,
+            coat_roughness=0.02,
+        ),
+        "metal_gold": make_material("metal_gold", (0.86, 0.64, 0.16), metallic=0.92, roughness=0.22),
+        "eye_white": make_material("eye_white", (0.90, 0.88, 0.84), metallic=0.0, roughness=0.22),
+        "eye_dark": make_material("eye_dark", (0.022, 0.016, 0.014), metallic=0.0, roughness=0.10),
     }
 
 
@@ -247,6 +262,71 @@ def box_uv_project(bm: bmesh.types.BMesh, scale: float = 1.0) -> None:
             loop[uv_layer].uv = (u, v)
 
 
+def cylindrical_uv_project(
+    bm: bmesh.types.BMesh,
+    center_xy: Tuple[float, float] = (0.0, 0.0),
+    z_origin: float = 0.0,
+    u_tiles: float = 1.0,
+    v_scale: float = 1.5,
+) -> None:
+    """Projette des UVs cylindriques continus dans [0, 1] (sans éclatement de sommets, idéal pagne_wax & quantize)."""
+    uv_layer = bm.loops.layers.uv.verify()
+    cx, cy = center_xy
+    if len(bm.verts) == 0:
+        return
+    zs = [v.co.z for v in bm.verts]
+    z_min, z_max = min(zs), max(zs)
+    z_span = max(z_max - z_min, 1e-4)
+    for f in bm.faces:
+        angles: List[float] = []
+        for loop in f.loops:
+            co = loop.vert.co
+            ang = math.atan2(co.y - cy, co.x - cx)  # -pi .. +pi
+            angles.append(ang)
+        if max(angles) - min(angles) > math.pi:
+            angles = [a + 2.0 * math.pi if a < 0.0 else a for a in angles]
+        for loop, ang in zip(f.loops, angles):
+            co = loop.vert.co
+            u = max(0.0, min(1.0, ((ang + math.pi) / (2.0 * math.pi)) * u_tiles))
+            v = max(0.0, min(1.0, (co.z - z_min) / z_span))
+            loop[uv_layer].uv = (u, v)
+
+
+def smooth_uv_01(bm: bmesh.types.BMesh) -> None:
+    """Projection UV continue [0, 1] par bounding box sans aucune couture par normale (évite la duplication de sommets)."""
+    uv_layer = bm.loops.layers.uv.verify()
+    if len(bm.verts) == 0:
+        return
+    xs = [v.co.x for v in bm.verts]
+    ys = [v.co.y for v in bm.verts]
+    zs = [v.co.z for v in bm.verts]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    min_z, max_z = min(zs), max(zs)
+    sx = max(max_x - min_x, 1e-4)
+    sy = max(max_y - min_y, 1e-4)
+    sz = max(max_z - min_z, 1e-4)
+    for f in bm.faces:
+        for loop in f.loops:
+            co = loop.vert.co
+            u = max(0.0, min(1.0, ((co.x - min_x) / sx + (co.y - min_y) / sy) * 0.5))
+            v = max(0.0, min(1.0, (co.z - min_z) / sz))
+            loop[uv_layer].uv = (u, v)
+
+
+def set_parent_clean(
+    child: bpy.types.Object,
+    parent: bpy.types.Object,
+    local_pos: Tuple[float, float, float],
+) -> None:
+    """Attache `child` sous `parent` avec une matrice parent_inverse identité exacte."""
+    child.parent = parent
+    child.matrix_parent_inverse = Matrix.Identity(4)
+    child.location = Vector(local_pos)
+    child.rotation_euler = (0.0, 0.0, 0.0)
+    child.scale = (1.0, 1.0, 1.0)
+
+
 def set_smooth(bm: bmesh.types.BMesh, smooth: bool = True) -> None:
     for f in bm.faces:
         f.smooth = smooth
@@ -259,12 +339,20 @@ def create_obj_from_bm(
     smooth: bool = True,
     uv_scale: float = 1.0,
     recalc_normals: bool = True,
+    uv_mode: str = "box",
+    uv_center_xy: Tuple[float, float] = (0.0, 0.0),
+    uv_z_origin: float = 0.0,
 ) -> bpy.types.Object:
     """Convertit un BMesh en objet Blender lié à la scène."""
     if recalc_normals and len(bm.faces) > 0:
         bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     set_smooth(bm, smooth)
-    box_uv_project(bm, scale=uv_scale)
+    if uv_mode == "cylindrical":
+        cylindrical_uv_project(bm, center_xy=uv_center_xy, z_origin=uv_z_origin, u_tiles=uv_scale, v_scale=uv_scale * 1.4)
+    elif uv_mode == "smooth":
+        smooth_uv_01(bm)
+    else:
+        box_uv_project(bm, scale=uv_scale)
 
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -707,6 +795,15 @@ def compute_scene_stats() -> Dict[str, object]:
     nodes: Dict[str, Dict[str, object]] = {}
 
     for obj in bpy.context.scene.objects:
+        if obj.type == "EMPTY":
+            wp = obj.matrix_world.translation
+            nodes[obj.name] = {
+                "type": "EMPTY",
+                "parent": obj.parent.name if obj.parent else None,
+                "local_pivot": [round(obj.location.x, 4), round(obj.location.y, 4), round(obj.location.z, 4)],
+                "world_pivot": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
+            }
+            continue
         if obj.type != "MESH":
             continue
         eval_obj = obj.evaluated_get(depsgraph)
@@ -730,9 +827,12 @@ def compute_scene_stats() -> Dict[str, object]:
                     omax[k] = wc[k]
         eval_obj.to_mesh_clear()
 
+        wp = obj.matrix_world.translation
         nodes[obj.name] = {
             "tris": tris,
-            "pivot": [round(obj.location.x, 3), round(obj.location.y, 3), round(obj.location.z, 3)],
+            "parent": obj.parent.name if obj.parent else None,
+            "pivot": [round(obj.location.x, 4), round(obj.location.y, 4), round(obj.location.z, 4)],
+            "world_pivot": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
             "z_min": round(omin.z, 4),
             "z_max": round(omax.z, 4),
             "mats": [m.name for m in obj.data.materials if m is not None],
@@ -753,9 +853,9 @@ def export_glb(filepath: str) -> Dict[str, object]:
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     bpy.context.view_layer.update()
 
-    # Sélectionne tous les objets mesh
+    # Sélectionne tous les objets mesh et empties (pivots hiérarchiques ex: CharacterRoot)
     for obj in bpy.context.scene.objects:
-        obj.select_set(obj.type == "MESH")
+        obj.select_set(obj.type in ("MESH", "EMPTY"))
 
     bpy.ops.export_scene.gltf(
         filepath=filepath,
