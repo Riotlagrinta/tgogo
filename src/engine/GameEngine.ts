@@ -51,6 +51,13 @@ export interface EngineToastEvent {
   readonly tone: 'gold' | 'emerald' | 'cyan' | 'amber' | 'rose';
 }
 
+function wrapPi(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 export interface RushFinishedEvent {
   readonly scoreFcfa: number;
   readonly deliveries: number;
@@ -158,11 +165,22 @@ export class TgogoEngine {
   private smoothedFps = 60;
   private lowFpsDurationSec = 0;
 
-  // Caméra amortie
+  // Caméra amortie + orbite libre tactile (côté droit) & souris (clic-glisser / molette)
   private readonly camCurrentPos = new THREE.Vector3(160, 75, 110);
   private readonly camCurrentLook = new THREE.Vector3(85, 22, -45);
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
+  private camPointerId: number | null = null;
+  private camLastClientX = 0;
+  private camLastClientY = 0;
+  private camOrbitYawOffset = 0;
+  private camOrbitPitch = 0.28;
+  private camFootYaw = Math.PI - 0.45;
+  private camFootPitch = 0.3;
+  private camInteriorYaw = 0;
+  private camInteriorPitch = 0.38;
+  private camZoomOffset = 0;
+  private camLastDragSec = -100;
 
   // Cache localisation HUD
   private cachedDistrict = "Place de l'Indépendance";
@@ -197,7 +215,9 @@ export class TgogoEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
+    this.attachCameraDragControls();
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -435,6 +455,11 @@ export class TgogoEngine {
     this.tileStreamer?.prioritizeAt(spawn[0], spawn[1]);
 
     // Place la caméra directement derrière le véhicule pour une transition nette
+    this.camOrbitYawOffset = 0;
+    this.camOrbitPitch = 0.28;
+    this.camZoomOffset = 0;
+    this.camFootYaw = -0.45 + Math.PI;
+    this.camFootPitch = 0.3;
     const backX = spawn[0] - Math.sin(-0.45) * 9;
     const backZ = spawn[1] - Math.cos(-0.45) * 9;
     this.camCurrentPos.set(backX, 4.8, backZ);
@@ -548,12 +573,20 @@ export class TgogoEngine {
   }
 
   public cycleCamera(): void {
-    if (this.phase !== 'playing' || this.isOnFootOutdoor) {
+    if (this.phase !== 'playing') {
+      return;
+    }
+    this.camOrbitYawOffset = 0;
+    this.camZoomOffset = 0;
+    if (this.isOnFootOutdoor) {
+      this.camFootYaw = this.footController.headingRad + Math.PI;
+      this.camFootPitch = 0.3;
       return;
     }
     const order: readonly CameraMode[] = ['chase', 'hood', 'orbit'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length] ?? 'chase';
+    this.camOrbitPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
     this.emitHudNow();
   }
 
@@ -640,6 +673,9 @@ export class TgogoEngine {
     this.vehiclePhysics.resetAt(safe.x, safe.z, lm.rotationY);
     this.syncVehicleMeshTransform();
     this.tileStreamer?.prioritizeAt(safe.x, safe.z);
+    this.camOrbitYawOffset = 0;
+    this.camOrbitPitch = 0.28;
+    this.camZoomOffset = 0;
     this.camCurrentPos.set(
       safe.x - Math.sin(lm.rotationY) * 8.5,
       4.8,
@@ -703,6 +739,8 @@ export class TgogoEngine {
         if (this.playerVehicleRig.riderPivot) {
           this.playerVehicleRig.riderPivot.visible = true;
         }
+        this.camOrbitYawOffset = 0;
+        this.camOrbitPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
         this.sound.playPickup();
         this.emitHudNow();
       }
@@ -712,6 +750,8 @@ export class TgogoEngine {
     // 3. En véhicule à basse vitesse (< 18 km/h) → Descendre à pied dans Lomé !
     if (this.vehiclePhysics.speedKmh < 18) {
       this.isOnFootOutdoor = true;
+      this.camFootYaw = this.vehiclePhysics.headingRad + Math.PI + this.camOrbitYawOffset;
+      this.camFootPitch = 0.3;
       this.vehiclePhysics.vx = 0;
       this.vehiclePhysics.vz = 0;
       this.vehiclePhysics.speedMs = 0;
@@ -785,6 +825,9 @@ export class TgogoEngine {
     this.interiorFootRig.root.position.set(built.spawnPoint[0], 0, built.spawnPoint[1]);
     this.interiorFootRig.root.rotation.y = built.spawnHeadingRad;
 
+    this.camInteriorYaw = 0;
+    this.camInteriorPitch = 0.38;
+    this.camZoomOffset = 0;
     this.camCurrentPos.set(built.spawnPoint[0], 3.8, built.spawnPoint[1] + 5.2);
     this.camCurrentLook.set(built.spawnPoint[0], 1.4, built.spawnPoint[1] - 4);
 
@@ -934,15 +977,11 @@ export class TgogoEngine {
     const preset = this.lighting.getPreset();
 
     if (this.isOnFootOutdoor) {
-      // Marche à pied dans Lomé
-      const camYaw = Math.atan2(
-        this.camera.position.x - this.footController.x,
-        this.camera.position.z - this.footController.z
-      );
+      // Marche à pied dans Lomé orientée directement par la caméra libre (glisser à droite / souris)
       this.footController.step(
         dt,
         controls,
-        camYaw,
+        this.camFootYaw,
         { kind: 'outdoor', spatialGrid: this.spatialGrid },
         this.outdoorFootRig
       );
@@ -1095,27 +1134,40 @@ export class TgogoEngine {
     }
     const controls = this.input.getState();
 
-    // Orientation caméra fixe douce vers le fond de la pièce (-Z) => ZQSD/WASD ultra-intuitifs !
+    // Orientation pilotée par la caméra intérieure libre (0 par défaut vers le fond -Z)
     this.footController.step(
       dt,
       controls,
-      0,
+      this.camInteriorYaw,
       { kind: 'interior', interiorManager: this.interiors },
       this.interiorFootRig
     );
 
     this.interiors.update(dt, this.elapsedSec);
 
-    // Caméra intérieure fluide et bornée pour ne jamais traverser les murs
-    const targetX = Math.max(
-      built.bounds.minX + 1.4,
-      Math.min(built.bounds.maxX - 1.4, this.footController.x * 0.85)
-    );
-    const targetZ = Math.min(built.bounds.maxZ - 0.6, this.footController.z + 5.6);
-    this.tmpVecA.set(targetX, 3.7, targetZ);
-    this.tmpVecB.set(this.footController.x, 1.35, this.footController.z - 1.8);
+    // Caméra intérieure orbitale fluide et strictement bornée dans la pièce (jamais dans les murs)
+    const intDist = Math.max(3.6, Math.min(8.2, 5.8 + this.camZoomOffset * 0.65));
+    const cosPitch = Math.cos(this.camInteriorPitch);
+    const rawCamX = this.footController.x + Math.sin(this.camInteriorYaw) * intDist * cosPitch;
+    const rawCamZ = this.footController.z + Math.cos(this.camInteriorYaw) * intDist * cosPitch;
+    const rawCamY = 1.45 + Math.sin(this.camInteriorPitch) * intDist;
 
-    const smooth = 1 - Math.exp(-8 * dt);
+    const targetX = Math.max(
+      built.bounds.minX + 0.9,
+      Math.min(built.bounds.maxX - 0.9, rawCamX)
+    );
+    const targetZ = Math.max(
+      built.bounds.minZ + 0.9,
+      Math.min(built.bounds.maxZ - 0.6, rawCamZ)
+    );
+    const targetY = Math.max(1.2, Math.min(5.2, rawCamY));
+
+    const lookAheadX = -Math.sin(this.camInteriorYaw) * 1.4;
+    const lookAheadZ = -Math.cos(this.camInteriorYaw) * 1.4;
+    this.tmpVecA.set(targetX, targetY, targetZ);
+    this.tmpVecB.set(this.footController.x + lookAheadX, 1.38, this.footController.z + lookAheadZ);
+
+    const smooth = 1 - Math.exp(-9 * dt);
     this.camCurrentPos.lerp(this.tmpVecA, smooth);
     this.camCurrentLook.lerp(this.tmpVecB, smooth);
 
@@ -1165,44 +1217,82 @@ export class TgogoEngine {
   }
 
   private updateOutdoorCamera(dt: number): void {
-    const smoothPos = 1 - Math.exp(-8.5 * dt);
-    const smoothLook = 1 - Math.exp(-12 * dt);
+    const isDragging = this.camPointerId !== null;
+    const smoothPos = 1 - Math.exp(-(isDragging ? 18 : 8.5) * dt);
+    const smoothLook = 1 - Math.exp(-(isDragging ? 20 : 12) * dt);
 
     if (this.isOnFootOutdoor) {
-      const backX = this.footController.x - Math.sin(this.footController.headingRad) * 5.2;
-      const backZ = this.footController.z - Math.cos(this.footController.headingRad) * 5.2;
-      this.tmpVecA.set(backX, 3.1, backZ);
-      this.tmpVecB.set(this.footController.x, 1.35, this.footController.z);
+      const footDist = Math.max(3.2, Math.min(9.5, 5.4 + this.camZoomOffset * 0.8));
+      const cosPitch = Math.cos(this.camFootPitch);
+      const offX = Math.sin(this.camFootYaw) * footDist * cosPitch;
+      const offZ = Math.cos(this.camFootYaw) * footDist * cosPitch;
+      const camY = Math.max(0.75, 1.42 + Math.sin(this.camFootPitch) * footDist);
+
+      this.tmpVecA.set(this.footController.x + offX, camY, this.footController.z + offZ);
+      this.tmpVecB.set(this.footController.x, 1.38, this.footController.z);
       this.camCurrentPos.lerp(this.tmpVecA, smoothPos);
       this.camCurrentLook.lerp(this.tmpVecB, smoothLook);
       this.lerpFov(60, dt);
     } else {
       const p = this.vehiclePhysics;
       const isCar = this.playerVehicleRig.category === 'car';
+      const defaultPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
+
+      // Recentrage progressif GTA dès qu'on roule (> 12 km/h) sans toucher la caméra depuis 2,4 s
+      if (!isDragging && p.speedKmh > 12 && this.elapsedSec - this.camLastDragSec > 2.4) {
+        const recenter = 1 - Math.exp(-2.6 * dt);
+        this.camOrbitYawOffset += (0 - this.camOrbitYawOffset) * recenter;
+        if (Math.abs(this.camOrbitYawOffset) < 0.004) {
+          this.camOrbitYawOffset = 0;
+        }
+        this.camOrbitPitch += (defaultPitch - this.camOrbitPitch) * recenter;
+      }
+
       const fwdX = Math.sin(p.headingRad);
       const fwdZ = Math.cos(p.headingRad);
 
       if (this.cameraMode === 'hood') {
         const hoodDist = isCar ? 0.85 : 0.4;
         const hoodY = isCar ? 1.55 : 1.38;
+        const lookYaw = p.headingRad + Math.max(-1.25, Math.min(1.25, this.camOrbitYawOffset));
+        const lookPitch = Math.max(-0.28, Math.min(0.28, this.camOrbitPitch - 0.28));
         this.camCurrentPos.set(p.x + fwdX * hoodDist, hoodY, p.z + fwdZ * hoodDist);
-        this.camCurrentLook.set(p.x + fwdX * 18, hoodY - 0.15, p.z + fwdZ * 18);
+        this.camCurrentLook.set(
+          p.x + Math.sin(lookYaw) * 18,
+          hoodY - 0.15 - Math.sin(lookPitch) * 12,
+          p.z + Math.cos(lookYaw) * 18
+        );
         this.lerpFov(p.isBoosting ? 78 : 68, dt);
       } else if (this.cameraMode === 'orbit') {
-        const dist = isCar ? 15.5 : 13;
-        const height = isCar ? 10.5 : 9.2;
-        this.tmpVecA.set(p.x - fwdX * dist, height, p.z - fwdZ * dist);
-        this.tmpVecB.set(p.x + fwdX * 5, 1.4, p.z + fwdZ * 5);
+        const dist = Math.max(9.0, Math.min(22.0, (isCar ? 17.5 : 14.8) + this.camZoomOffset));
+        const orbitYaw = p.headingRad + Math.PI + this.camOrbitYawOffset;
+        const cosPitch = Math.cos(this.camOrbitPitch);
+        const camX = p.x + Math.sin(orbitYaw) * dist * cosPitch;
+        const camZ = p.z + Math.cos(orbitYaw) * dist * cosPitch;
+        const camY = Math.max(1.2, 1.45 + Math.sin(this.camOrbitPitch) * dist);
+
+        this.tmpVecA.set(camX, camY, camZ);
+        this.tmpVecB.set(p.x + fwdX * 2.5, 1.4, p.z + fwdZ * 2.5);
         this.camCurrentPos.lerp(this.tmpVecA, smoothPos);
         this.camCurrentLook.lerp(this.tmpVecB, smoothLook);
         this.lerpFov(62, dt);
       } else {
-        // 'chase' dynamique : recule et ouvre le FOV sous nitro / grande vitesse !
+        // 'chase' dynamique avec orbite libre 360° côté droit / souris !
         const speedStretch = Math.min(2.6, (p.speedKmh / 120) * 2.1);
-        const dist = (isCar ? 9.2 : 6.6) + speedStretch + (p.isBoosting ? 1.2 : 0);
-        const height = isCar ? 3.8 : 3.05;
-        this.tmpVecA.set(p.x - fwdX * dist, height, p.z - fwdZ * dist);
-        this.tmpVecB.set(p.x + fwdX * 5.2, isCar ? 1.55 : 1.35, p.z + fwdZ * 5.2);
+        const baseDist = (isCar ? 9.6 : 7.0) + speedStretch + (p.isBoosting ? 1.2 : 0);
+        const dist = Math.max(4.4, Math.min(16.0, baseDist + this.camZoomOffset));
+        const orbitYaw = p.headingRad + Math.PI + this.camOrbitYawOffset;
+        const cosPitch = Math.cos(this.camOrbitPitch);
+        const camX = p.x + Math.sin(orbitYaw) * dist * cosPitch;
+        const camZ = p.z + Math.cos(orbitYaw) * dist * cosPitch;
+        const camY = Math.max(0.85, (isCar ? 1.55 : 1.32) + Math.sin(this.camOrbitPitch) * dist);
+
+        // Regard légèrement devant le véhicule si centré, ou centré sur le véhicule lorsqu'on tourne la caméra
+        const lookAheadWeight = Math.max(0, Math.cos(this.camOrbitYawOffset));
+        const lookAhead = (isCar ? 4.8 : 4.2) * lookAheadWeight;
+
+        this.tmpVecA.set(camX, camY, camZ);
+        this.tmpVecB.set(p.x + fwdX * lookAhead, isCar ? 1.55 : 1.35, p.z + fwdZ * lookAhead);
         this.camCurrentPos.lerp(this.tmpVecA, smoothPos);
         this.camCurrentLook.lerp(this.tmpVecB, smoothLook);
         const targetFov = 61 + (p.speedKmh / 130) * 8 + (p.isBoosting ? 8 : 0);
@@ -1212,6 +1302,123 @@ export class TgogoEngine {
 
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camCurrentLook);
+  }
+
+  private readonly handleCamPointerDown = (e: PointerEvent): void => {
+    if (this.disposed || (this.phase !== 'playing' && this.phase !== 'interior')) {
+      return;
+    }
+    if (this.camPointerId !== null) {
+      return;
+    }
+    const canvas = this.renderer.domElement;
+    if (e.pointerType === 'touch') {
+      // Sur tactile : zone droite de l'écran (>= 42 % de la largeur) dédiée à la rotation caméra
+      // pour ne jamais interférer avec le pouce gauche sur la direction.
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && e.clientX < rect.left + rect.width * 0.42) {
+        return;
+      }
+    } else if (e.button !== 0 && e.button !== 2) {
+      return;
+    }
+
+    this.sound.unlock();
+    this.camPointerId = e.pointerId;
+    this.camLastClientX = e.clientX;
+    this.camLastClientY = e.clientY;
+    this.camLastDragSec = this.elapsedSec;
+    canvas.style.cursor = 'grabbing';
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignorer si pointerCapture non supporté
+    }
+  };
+
+  private readonly handleCamPointerMove = (e: PointerEvent): void => {
+    if (this.disposed || this.camPointerId !== e.pointerId) {
+      return;
+    }
+    const dx = Math.max(-80, Math.min(80, e.clientX - this.camLastClientX));
+    const dy = Math.max(-80, Math.min(80, e.clientY - this.camLastClientY));
+    this.camLastClientX = e.clientX;
+    this.camLastClientY = e.clientY;
+
+    if (dx === 0 && dy === 0) {
+      return;
+    }
+
+    const isTouch = e.pointerType === 'touch';
+    const yawSens = isTouch ? 0.0068 : 0.0052;
+    const pitchSens = isTouch ? 0.005 : 0.004;
+
+    if (this.phase === 'interior') {
+      this.camInteriorYaw = wrapPi(this.camInteriorYaw - dx * yawSens);
+      this.camInteriorPitch = Math.max(0.12, Math.min(0.72, this.camInteriorPitch + dy * pitchSens));
+    } else if (this.isOnFootOutdoor) {
+      this.camFootYaw = wrapPi(this.camFootYaw - dx * yawSens);
+      this.camFootPitch = Math.max(0.06, Math.min(0.75, this.camFootPitch + dy * pitchSens));
+    } else {
+      this.camOrbitYawOffset = wrapPi(this.camOrbitYawOffset - dx * yawSens);
+      this.camOrbitPitch = Math.max(0.06, Math.min(0.78, this.camOrbitPitch + dy * pitchSens));
+    }
+    this.camLastDragSec = this.elapsedSec;
+  };
+
+  private readonly handleCamPointerUp = (e: PointerEvent): void => {
+    if (this.camPointerId !== e.pointerId) {
+      return;
+    }
+    this.camPointerId = null;
+    this.renderer.domElement.style.cursor = '';
+    try {
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignorer
+    }
+  };
+
+  private readonly handleCamWheel = (e: WheelEvent): void => {
+    if (this.disposed || (this.phase !== 'playing' && this.phase !== 'interior')) {
+      return;
+    }
+    if (Math.abs(e.deltaY) < 0.5) {
+      return;
+    }
+    e.preventDefault();
+    this.camZoomOffset = Math.max(-1.8, Math.min(3.5, this.camZoomOffset + Math.sign(e.deltaY) * 0.45));
+  };
+
+  private readonly handleCamContextMenu = (e: MouseEvent): void => {
+    if (this.phase === 'playing' || this.phase === 'interior') {
+      e.preventDefault();
+    }
+  };
+
+  private attachCameraDragControls(): void {
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('pointerdown', this.handleCamPointerDown);
+    canvas.addEventListener('pointermove', this.handleCamPointerMove);
+    canvas.addEventListener('pointerup', this.handleCamPointerUp);
+    canvas.addEventListener('pointercancel', this.handleCamPointerUp);
+    canvas.addEventListener('lostpointercapture', this.handleCamPointerUp);
+    canvas.addEventListener('wheel', this.handleCamWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.handleCamContextMenu);
+  }
+
+  private detachCameraDragControls(): void {
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.handleCamPointerDown);
+    canvas.removeEventListener('pointermove', this.handleCamPointerMove);
+    canvas.removeEventListener('pointerup', this.handleCamPointerUp);
+    canvas.removeEventListener('pointercancel', this.handleCamPointerUp);
+    canvas.removeEventListener('lostpointercapture', this.handleCamPointerUp);
+    canvas.removeEventListener('wheel', this.handleCamWheel);
+    canvas.removeEventListener('contextmenu', this.handleCamContextMenu);
+    this.camPointerId = null;
   }
 
   private lerpFov(targetFov: number, dt: number): void {
@@ -1364,6 +1571,7 @@ export class TgogoEngine {
     }
 
     this.resizeObserver.disconnect();
+    this.detachCameraDragControls();
     this.input.dispose();
     this.sound.dispose();
     this.interiors.dispose();

@@ -315,6 +315,10 @@ export function MainMenu({
             Descendre/Entrer •{' '}
             <kbd className="rounded bg-white/10 px-1 py-0.5 font-numeric text-[10px]">C</kbd>{' '}
             Caméra •{' '}
+            <kbd className="rounded bg-white/10 px-1 py-0.5 font-numeric text-[10px]">
+              Glisser à droite / Souris
+            </kbd>{' '}
+            Orbite 360° •{' '}
             <kbd className="rounded bg-white/10 px-1 py-0.5 font-numeric text-[10px]">M</kbd>{' '}
             Carte
           </div>
