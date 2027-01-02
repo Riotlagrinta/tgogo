@@ -378,6 +378,7 @@ export interface PlayerSave {
     sfxVolume: number;
     musicVolume: number;
     satelliteOverlay: boolean;
+    satelliteGround: boolean;
   };
   updatedAt: string;
 }

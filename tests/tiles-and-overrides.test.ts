@@ -9,11 +9,13 @@ import {
   computeChunkIndex,
   worldToTileCoords,
 } from '../src/shared/geo';
+import { createDefaultPlayerSave } from '../src/shared/catalog';
 import {
   BuildingOverridesFileSchema,
   BuildingTileFileSchema,
   MapDataSchema,
   MapTilesManifestSchema,
+  PlayerSaveSchema,
 } from '../src/shared/schemas';
 import type { CompactOvertureBuilding, MapData } from '../src/shared/types';
 
@@ -291,6 +293,38 @@ describe('SpatialGrid dynamique (tuiles Overture + colliders statiques)', () => 
     grid.removeStaticCircle(circleId);
     const afterCircleRemove = grid.resolveCircle(125, -80, 1.0);
     expect(afterCircleRemove.hit).toBe(false);
+  });
+});
+
+describe('PlayerSaveSchema — réglage satelliteGround & rétro-compatibilité', () => {
+  it('définit satelliteGround à true par défaut et hydrate les anciennes sauvegardes sans ce champ', () => {
+    const fresh = createDefaultPlayerSave('Pilote Dekon');
+    expect(fresh.settings.satelliteGround).toBe(true);
+
+    const parsedFresh = PlayerSaveSchema.parse(fresh);
+    expect(parsedFresh.settings.satelliteGround).toBe(true);
+
+    // Ancienne sauvegarde sans `settings.satelliteGround` : doit être validée avec défaut `true`
+    const { satelliteGround: _omitted, ...legacySettings } = fresh.settings;
+    const legacySavePayload = {
+      ...fresh,
+      settings: legacySettings,
+    };
+    const parsedLegacy = PlayerSaveSchema.safeParse(legacySavePayload);
+    expect(parsedLegacy.success).toBe(true);
+    if (parsedLegacy.success) {
+      expect(parsedLegacy.data.settings.satelliteGround).toBe(true);
+    }
+
+    // Sauvegarde explicite avec satelliteGround = false conservée intacte
+    const disabledParsed = PlayerSaveSchema.parse({
+      ...fresh,
+      settings: {
+        ...fresh.settings,
+        satelliteGround: false,
+      },
+    });
+    expect(disabledParsed.settings.satelliteGround).toBe(false);
   });
 });
 

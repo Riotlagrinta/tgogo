@@ -320,6 +320,12 @@ export function App() {
     [commitSave]
   );
 
+  const handleToggleSatelliteGround = useCallback(() => {
+    commitSave((prev) =>
+      updatePlayerSettings(prev, { satelliteGround: !prev.settings.satelliteGround })
+    );
+  }, [commitSave]);
+
   const handleToggleMute = useCallback(() => {
     if (!isMuted) {
       prevVolumesRef.current = {
@@ -561,9 +567,11 @@ export function App() {
         open={phase === 'paused' && !worldMapOpen}
         lighting={save.settings.lighting}
         touchEnabled={touchEnabled}
+        satelliteGround={save.settings.satelliteGround}
         onResume={() => engineRef.current?.setPaused(false)}
         onOpenWorldMap={() => setWorldMapOpen(true)}
         onCycleLighting={handleCycleLighting}
+        onToggleSatelliteGround={handleToggleSatelliteGround}
         onToggleTouch={() => setTouchEnabled((v) => !v)}
         onReturnToMenu={handleReturnToMenu}
       />
@@ -581,6 +589,10 @@ export function App() {
         onTeleportToLandmark={(landmarkId) => {
           setIsOnFootOutdoor(false);
           engineRef.current?.teleportNearLandmark(landmarkId);
+        }}
+        onTeleportToCoords={(x, z, headingRad, title, subtitle) => {
+          setIsOnFootOutdoor(false);
+          engineRef.current?.teleportToCoords(x, z, headingRad, title, subtitle);
         }}
         onClose={() => setWorldMapOpen(false)}
       />

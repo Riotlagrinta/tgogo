@@ -228,13 +228,27 @@ export function createCharacterMesh(
     new THREE.MeshStandardMaterial({ color: 0x5c3721, roughness: 0.78 })
   );
   const torsoMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 })
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      map: textures.characterFabricDiffuse,
+      normalMap: textures.characterFabricNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.86,
+      metalness: 0.0,
+    })
   );
   const secondaryMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 })
   );
   const pantsMat = registry.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.characterDenimDiffuse,
+      normalMap: textures.characterDenimNormal,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.88,
+      metalness: 0.0,
+    })
   );
   const accentMat = registry.trackMaterial(
     new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 })
@@ -423,19 +437,23 @@ export function createCharacterMesh(
     isCharDisposed = true;
   });
 
+  const fabricLiftColor = new THREE.Color(0xffffff);
+
   const setOutfit = (nextId: OutfitId): void => {
     currentOutfit = nextId;
     const spec = OUTFITS[nextId];
-    torsoMat.color.set(spec.primaryColor);
     secondaryMat.color.set(spec.secondaryColor);
-    pantsMat.color.set(spec.secondaryColor);
+    pantsMat.color.setHex(0xffffff);
     accentMat.color.set(spec.accentColor);
 
     if (nextId === 'pagne_wax') {
       torsoMat.map = textures.pagneWax;
+      torsoMat.normalMap = textures.characterFabricNormal;
       torsoMat.color.setHex(0xffffff);
     } else {
-      torsoMat.map = null;
+      torsoMat.map = textures.characterFabricDiffuse;
+      torsoMat.normalMap = textures.characterFabricNormal;
+      torsoMat.color.set(spec.primaryColor).lerp(fabricLiftColor, 0.22);
     }
     torsoMat.needsUpdate = true;
 

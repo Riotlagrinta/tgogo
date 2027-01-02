@@ -50,6 +50,58 @@
       "scale": 1.0,
       "footprintRadius": 20,
       "allowNearMonument": false
+    },
+    {
+      "overtureId": "dekon-hero-nw",
+      "label": "Carrefour de Dékon — Immeuble Nord-Ouest",
+      "modelUrl": "/models/dekon_corner_nw.glb",
+      "position": [1012.0, -932.0],
+      "lat": 6.13733,
+      "lon": 1.22164,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 28,
+      "colliderRadius": 19
+    },
+    {
+      "overtureId": "dekon-hero-ne",
+      "label": "Carrefour de Dékon — Immeuble Nord-Est",
+      "modelUrl": "/models/dekon_corner_ne.glb",
+      "position": [1108.0, -930.0],
+      "lat": 6.13731,
+      "lon": 1.22251,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 28,
+      "colliderRadius": 19
+    },
+    {
+      "overtureId": "dekon-hero-sw",
+      "label": "Carrefour de Dékon — Immeuble Sud-Ouest",
+      "modelUrl": "/models/dekon_corner_sw.glb",
+      "position": [1014.0, -835.0],
+      "lat": 6.13645,
+      "lon": 1.22166,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 28,
+      "colliderRadius": 19
+    },
+    {
+      "overtureId": "dekon-hero-se",
+      "label": "Carrefour de Dékon — Immeuble Sud-Est",
+      "modelUrl": "/models/dekon_corner_se.glb",
+      "position": [1112.0, -835.0],
+      "lat": 6.13645,
+      "lon": 1.22255,
+      "offsetY": 0,
+      "rotationY": 0,
+      "scale": 1.0,
+      "footprintRadius": 28,
+      "colliderRadius": 19
     }
   ]
 }

@@ -17,23 +17,25 @@ interface LightingConfig {
   ambientIntensity: number;
   emissiveStrength: number;
   nightFactor: number;
+  exposure: number;
 }
 
 const LIGHTING_CONFIGS: Record<LightingPreset, LightingConfig> = {
   sun: {
-    fogColor: 0xb6e2f8,
-    fogNear: 280,
-    fogFar: 1450,
+    fogColor: 0xd4e4ee,
+    fogNear: 340,
+    fogFar: 1750,
     hemiSky: 0xdff5ff,
     hemiGround: 0x9b7a52,
-    hemiIntensity: 0.92,
+    hemiIntensity: 0.76,
     sunColor: 0xfff3d6,
-    sunIntensity: 2.05,
+    sunIntensity: 2.35,
     sunDistance: 210,
     ambientColor: 0xe6f2ff,
-    ambientIntensity: 0.16,
+    ambientIntensity: 0.08,
     emissiveStrength: 0.04,
     nightFactor: 0,
+    exposure: 0.98,
   },
   sunset: {
     fogColor: 0xe48058,
@@ -49,6 +51,7 @@ const LIGHTING_CONFIGS: Record<LightingPreset, LightingConfig> = {
     ambientIntensity: 0.24,
     emissiveStrength: 0.62,
     nightFactor: 0.55,
+    exposure: 1.04,
   },
   night: {
     // Nuit bleu profond atlantique : lisible, vibrante, néons & phares éclatants
@@ -65,6 +68,7 @@ const LIGHTING_CONFIGS: Record<LightingPreset, LightingConfig> = {
     ambientIntensity: 0.36,
     emissiveStrength: 1.5,
     nightFactor: 1,
+    exposure: 1.04,
   },
 };
 
@@ -78,6 +82,7 @@ const SHADOW_FRUSTUM_HALF = 95;
  * - Pilotage centralisé des matériaux émissifs et halos/cônes nocturnes
  */
 export class LightingController {
+  private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly skyHdri: SkyHdriController;
   private readonly sunLight: THREE.DirectionalLight;
@@ -97,29 +102,30 @@ export class LightingController {
     scene: THREE.Scene,
     registry: DisposableRegistry
   ) {
+    this.renderer = renderer;
     this.scene = scene;
 
     // Force PCFSoftShadowMap & ACES Filmic Tone Mapping sur le renderer
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 0.98;
 
-    this.fog = new THREE.Fog(0xb6e2f8, 280, 1450);
+    this.fog = new THREE.Fog(0xd4e4ee, 340, 1750);
     this.scene.fog = this.fog;
-    this.scene.background = new THREE.Color(0xb6e2f8);
+    this.scene.background = new THREE.Color(0xd4e4ee);
 
     this.skyHdri = new SkyHdriController(renderer, scene, registry);
     registry.trackCallback(() => this.skyHdri.dispose());
 
-    this.hemiLight = new THREE.HemisphereLight(0xdff5ff, 0x9b7a52, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(0xdff5ff, 0x9b7a52, 0.76);
     this.scene.add(this.hemiLight);
 
-    this.ambientLight = new THREE.AmbientLight(0xe6f2ff, 0.16);
+    this.ambientLight = new THREE.AmbientLight(0xe6f2ff, 0.08);
     this.scene.add(this.ambientLight);
 
     // 1 seule DirectionalLight avec ombres douces calibrées
-    this.sunLight = new THREE.DirectionalLight(0xfff3d6, 2.05);
+    this.sunLight = new THREE.DirectionalLight(0xfff3d6, 2.35);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
     this.sunLight.shadow.camera.near = 18;
@@ -128,7 +134,7 @@ export class LightingController {
     this.sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
     this.sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
     this.sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
-    this.sunLight.shadow.radius = 3.2;
+    this.sunLight.shadow.radius = 2.4;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
@@ -170,6 +176,7 @@ export class LightingController {
     const cfg = LIGHTING_CONFIGS[preset];
 
     this.skyHdri.applyPreset(preset);
+    this.renderer.toneMappingExposure = cfg.exposure;
 
     this.fog.color.setHex(cfg.fogColor);
     this.fog.near = cfg.fogNear;

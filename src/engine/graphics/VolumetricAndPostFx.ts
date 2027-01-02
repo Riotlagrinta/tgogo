@@ -568,6 +568,7 @@ const POST_FRAGMENT_SHADER = /* glsl */ `
   uniform float uBlurStrength;
   uniform int uBlurTaps;
   uniform int uPresetMode; // 0 = sun, 1 = sunset, 2 = night
+  uniform float uAcesScale;
   uniform float uVignette;
 
   varying vec2 vUv;
@@ -612,10 +613,10 @@ const POST_FRAGMENT_SHADER = /* glsl */ `
 
     // Étalonnage chromatique cinéma par ambiance (sun / sunset / night)
     if (uPresetMode == 0) {
-      // Sun : éclat tropical chaud et lumineux
-      col *= vec3(1.05, 1.02, 0.97);
+      // Sun : colorimétrie naturelle équilibrée pour photos satellite & Nano Banana
+      col *= vec3(1.02, 1.01, 0.985);
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(lum), col, 1.12);
+      col = mix(vec3(lum), col, 1.03);
     } else if (uPresetMode == 1) {
       // Sunset : or/corail sur hautes lumières + nuance violette dans les ombres
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -633,7 +634,7 @@ const POST_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // ACES Filmic Tone Mapping + vignette cinématique subtile
-    col = acesFilm(col * 1.06);
+    col = acesFilm(col * uAcesScale);
     float vig = 1.0 - smoothstep(0.52, 1.12, dist) * uVignette;
     col *= vig;
 
@@ -660,7 +661,8 @@ export class PostFxPipeline {
     uBlurStrength: { value: 0 },
     uBlurTaps: { value: 6 },
     uPresetMode: { value: 0 },
-    uVignette: { value: 0.24 },
+    uAcesScale: { value: 1.02 },
+    uVignette: { value: 0.14 },
   };
 
   private lastSceneDrawCalls = 0;
@@ -669,7 +671,13 @@ export class PostFxPipeline {
     return this.lastSceneDrawCalls;
   }
 
-  constructor(renderer: THREE.WebGLRenderer, width: number, height: number, dpr: number) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    width: number,
+    height: number,
+    dpr: number,
+    isIos = false
+  ) {
     this.renderer = renderer;
     const rtW = Math.max(2, Math.floor(width * dpr));
     const rtH = Math.max(2, Math.floor(height * dpr));
@@ -677,7 +685,7 @@ export class PostFxPipeline {
     this.renderTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
-      type: renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      type: !isIos && renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
       depthBuffer: true,
       stencilBuffer: false,
     });
@@ -736,7 +744,13 @@ export class PostFxPipeline {
     this.uniforms.uBlurTaps.value = options.quality === 'high' ? 10 : 6;
     this.uniforms.uPresetMode.value =
       options.lighting === 'sun' ? 0 : options.lighting === 'sunset' ? 1 : 2;
-    this.uniforms.uVignette.value = options.isInterior ? 0.16 : options.isBoosting ? 0.34 : 0.22;
+    this.uniforms.uAcesScale.value = options.lighting === 'sun' ? 1.02 : 1.06;
+    const baseVignette = options.lighting === 'sun' ? 0.14 : 0.22;
+    this.uniforms.uVignette.value = options.isInterior
+      ? 0.14
+      : options.isBoosting
+        ? Math.min(0.28, baseVignette + 0.12)
+        : baseVignette;
 
     // 1. Passe scène linéaire vers RenderTarget (sans double tone-mapping)
     const prevToneMapping = this.renderer.toneMapping;

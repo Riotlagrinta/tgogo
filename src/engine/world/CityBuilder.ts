@@ -433,6 +433,7 @@ export class CityBuilder {
   private oceanHandle: OceanShaderHandle | null = null;
   private streetConeMat: THREE.ShaderMaterial | null = null;
   private streetBulbMat: THREE.MeshStandardMaterial | null = null;
+  private parkMat: THREE.MeshStandardMaterial | null = null;
   private readonly clonedTexturePairs: Array<{
     readonly clone: THREE.Texture;
     readonly source: THREE.Texture;
@@ -471,6 +472,16 @@ export class CityBuilder {
     for (const mat of this.refreshableMaterials) {
       mat.needsUpdate = true;
     }
+  }
+
+  public setSatelliteActive(active: boolean): void {
+    if (!this.parkMat) {
+      return;
+    }
+    this.parkMat.transparent = active;
+    this.parkMat.opacity = active ? 0.28 : 1.0;
+    this.parkMat.depthWrite = !active;
+    this.parkMat.needsUpdate = true;
   }
 
   private cloneRepeatedTexture(
@@ -541,7 +552,7 @@ export class CityBuilder {
 
       const baseV = i * 2;
       beachPos[baseV * 3] = x;
-      beachPos[baseV * 3 + 1] = 0.008;
+      beachPos[baseV * 3 + 1] = 0.014;
       beachPos[baseV * 3 + 2] = zNorth;
       beachNorm[baseV * 3 + 1] = 1;
       beachUv[baseV * 2] = t * 34;
@@ -663,11 +674,12 @@ export class CityBuilder {
         normalMap: textures.parkGrassNormal,
         normalScale: new THREE.Vector2(0.55, 0.55),
         roughnessMap: textures.parkGrassRoughness,
-        color: 0x86c77c,
+        color: 0x6b7d4e,
         roughness: 0.94,
         metalness: 0.0,
       })
     );
+    this.parkMat = parkMat;
     this.refreshableMaterials.push(parkMat);
     const parkMesh = new THREE.Mesh(merged, parkMat);
     parkMesh.receiveShadow = true;
@@ -690,14 +702,14 @@ export class CityBuilder {
         kind: 'primary',
         y: 0.06,
         texture: textures.asphaltPrimary,
-        color: 0xffffff,
+        color: 0xcdd2d8,
         polygonOffsetFactor: -4,
       },
       {
         kind: 'secondary',
         y: 0.05,
         texture: textures.asphaltSecondary,
-        color: 0xf4f4f6,
+        color: 0xc2c7cd,
         polygonOffsetFactor: -3,
       },
       {
@@ -751,16 +763,16 @@ export class CityBuilder {
       }
       registry.trackGeometry(merged);
 
-      // Asphalte PBR complet : normalMap grain bitume + roughnessMap traces pneus (reflets rasants sunset/nuit!)
+      // Asphalte PBR complet : normalMap grain bitume + roughnessMap traces pneus
       const mat = registry.trackMaterial(
         new THREE.MeshStandardMaterial({
           map: cfg.texture,
           normalMap: textures.asphaltNormal,
           normalScale: new THREE.Vector2(0.85, 0.85),
           roughnessMap: textures.asphaltRoughness,
-          roughness: 0.92,
-          metalness: 0.08,
-          envMapIntensity: 1.15,
+          roughness: 0.94,
+          metalness: 0.03,
+          envMapIntensity: 0.62,
           color: cfg.color,
           polygonOffset: true,
           polygonOffsetFactor: cfg.polygonOffsetFactor,
@@ -1317,11 +1329,12 @@ export class CityBuilder {
             map: textures.foliageColorMap,
             alphaMap: textures.foliageAlphaMap,
             alphaTest: 0.45,
+            color: 0x4f6b3a,
             side: THREE.DoubleSide,
             roughness: 0.78,
             metalness: 0.0,
             emissive: new THREE.Color(0x164a22),
-            emissiveIntensity: 0.16,
+            emissiveIntensity: 0.02,
           })
         );
         const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, palmCoords.length);

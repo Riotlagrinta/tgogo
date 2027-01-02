@@ -1,21 +1,30 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { LightingPreset, MapData, MapRoadGraphNode } from '../../shared/types';
 import type { DisposableRegistry } from '../DisposableRegistry';
 import type { LightingController } from '../world/LightingController';
-import type { ProceduralTextures } from '../world/ProceduralTextures';
+import type { EffectiveQuality, ProceduralTextures } from '../world/ProceduralTextures';
 import { loadTrafficVehicleGeometries } from '../world/VehicleFactory';
 
 const TRAFFIC_TAXI_COUNT = 12;
 const TRAFFIC_PRADO_COUNT = 6;
-const TRAFFIC_CAR_COUNT = TRAFFIC_TAXI_COUNT + TRAFFIC_PRADO_COUNT;
+const TRAFFIC_MINIBUS_COUNT = 8;
+const TRAFFIC_MINIBUS_ECO_COUNT = 4;
 const TRAFFIC_MOTO_COUNT = 10;
-const TOTAL_TRAFFIC_COUNT = TRAFFIC_CAR_COUNT + TRAFFIC_MOTO_COUNT;
+const TRAFFIC_CAR_COUNT = TRAFFIC_TAXI_COUNT + TRAFFIC_PRADO_COUNT;
+const TOTAL_TRAFFIC_COUNT =
+  TRAFFIC_TAXI_COUNT + TRAFFIC_PRADO_COUNT + TRAFFIC_MINIBUS_COUNT + TRAFFIC_MOTO_COUNT;
 
-type TrafficVehicleKind = 'taxi' | 'prado' | 'moto';
+const DEKON_SPAWN_X = 1060;
+const DEKON_SPAWN_Z = -884;
+const DEKON_SPAWN_RADIUS = 280;
+
+type TrafficVehicleKind = 'taxi' | 'prado' | 'minibus' | 'moto';
 
 interface TrafficAgent {
   readonly index: number;
   readonly kind: TrafficVehicleKind;
+  readonly kindIndex: number;
   readonly isMoto: boolean;
   readonly radius: number;
   fromNodeId: number;
@@ -44,14 +53,20 @@ export interface NearMissResult {
   readonly bonusFcfa: number;
 }
 
+// 75 % jaune taxi Lomé + 25 % blanc/gris/bleu
 const TAXI_PALETTE = [
-  0xfacc15, // Taxi Lomé jaune
-  0xfacc15, // Taxi Lomé jaune
-  0xfacc15, // Taxi Lomé jaune
+  0xfacc15,
+  0xeab308,
+  0xdca20a,
+  0xfacc15,
+  0xeab308,
+  0xdca20a,
+  0xfacc15,
+  0xeab308,
+  0xdca20a,
   0xf8fafc, // Blanc
   0x94a3b8, // Gris métallisé
   0x1d4ed8, // Bleu
-  0xdc2626, // Rouge
 ];
 
 const PRADO_PALETTE = [
@@ -63,7 +78,72 @@ const PRADO_PALETTE = [
   0xd97706, // Champagne/sable
 ];
 
+const MINIBUS_PALETTE = [
+  0xf8fafc, // Blanc pur
+  0xf5f0e1, // Crème tropical
+  0xfffbeb, // Blanc cassé chaud
+  0xf1f5f9, // Blanc glacier
+];
+
 const MOTO_PALETTE = [0xfacc15, 0xfacc15, 0xdc2626, 0x15803d, 0xea580c, 0x1e293b];
+
+function buildMinibusBodyGeometry(): THREE.BufferGeometry {
+  // Caisse minibus loméen (Sotral / Gbaka) : 1.92 × 1.88 × 4.95 m
+  const body = new THREE.BoxGeometry(1.92, 1.48, 4.95);
+  body.translate(0, 1.14, 0);
+  return body;
+}
+
+function buildMinibusDetailGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pushBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    hex: number
+  ): void => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    parts.push(paintUniformVertexColor(g, hex));
+  };
+
+  // Pare-brise & vitres latérales foncées
+  pushBox(1.95, 0.56, 3.85, 0, 1.46, 0.15, 0x142033);
+  pushBox(1.74, 0.56, 0.12, 0, 1.46, 2.46, 0x162438);
+  // Bande décorative latérale verte & jaune (Togo / transport urbain)
+  pushBox(1.96, 0.15, 4.96, 0, 1.0, 0, 0x15803d);
+  pushBox(1.96, 0.1, 4.96, 0, 0.87, 0, 0xfacc15);
+  // Pare-chocs avant/arrière & bas de caisse
+  pushBox(1.94, 0.24, 0.22, 0, 0.42, 2.48, 0x1e293b);
+  pushBox(1.94, 0.24, 0.22, 0, 0.42, -2.48, 0x1e293b);
+  // Galerie de toit métallique + barres
+  pushBox(1.66, 0.12, 3.35, 0, 1.94, -0.22, 0x475569);
+  pushBox(1.52, 0.08, 3.1, 0, 2.04, -0.22, 0x64748b);
+  // 4 roues sombres
+  for (const sx of [-0.9, 0.9]) {
+    for (const sz of [-1.52, 1.52]) {
+      const wheel = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 10);
+      wheel.rotateZ(Math.PI / 2);
+      wheel.translate(sx, 0.36, sz);
+      parts.push(paintUniformVertexColor(wheel, 0x18181b));
+    }
+  }
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) {
+    p.dispose();
+  }
+  if (!merged) {
+    const fallback = new THREE.BoxGeometry(1.88, 0.56, 3.8);
+    fallback.translate(0, 1.46, 0);
+    return paintUniformVertexColor(fallback, 0x142033);
+  }
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 function paintUniformVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
@@ -98,12 +178,15 @@ export class TrafficSystem {
   private readonly taxiDetailInst: THREE.InstancedMesh;
   private readonly pradoBodyInst: THREE.InstancedMesh;
   private readonly pradoDetailInst: THREE.InstancedMesh;
+  private readonly minibusBodyInst: THREE.InstancedMesh;
+  private readonly minibusDetailInst: THREE.InstancedMesh;
   private readonly motoBodyInst: THREE.InstancedMesh;
   private readonly motoDetailInst: THREE.InstancedMesh;
   private readonly headlightHaloInst: THREE.InstancedMesh;
   private readonly contactShadowInst: THREE.InstancedMesh;
 
   private readonly dummy = new THREE.Object3D();
+  private activeMinibusLimit = TRAFFIC_MINIBUS_COUNT;
   private disposed = false;
 
   constructor(
@@ -168,7 +251,25 @@ export class TrafficSystem {
     this.pradoDetailInst = new THREE.InstancedMesh(pradoDetailGeo, detailMat, TRAFFIC_PRADO_COUNT);
     this.pradoDetailInst.frustumCulled = false;
 
-    // 3. Motos Zem IA (10 instances — 2 DC : carrosserie + détails)
+    // 3. Minibus blancs/crème loméens (8 desktop / 4 eco — 2 DC : carrosserie + galerie/vitres/bandes)
+    const minibusBodyGeo = registry.trackGeometry(buildMinibusBodyGeometry());
+    this.minibusBodyInst = new THREE.InstancedMesh(
+      minibusBodyGeo,
+      bodyMat,
+      TRAFFIC_MINIBUS_COUNT
+    );
+    this.minibusBodyInst.castShadow = true;
+    this.minibusBodyInst.frustumCulled = false;
+
+    const minibusDetailGeo = registry.trackGeometry(buildMinibusDetailGeometry());
+    this.minibusDetailInst = new THREE.InstancedMesh(
+      minibusDetailGeo,
+      detailMat,
+      TRAFFIC_MINIBUS_COUNT
+    );
+    this.minibusDetailInst.frustumCulled = false;
+
+    // 4. Motos Zem IA (10 instances — 2 DC : carrosserie + détails)
     const motoBodyGeo = registry.trackGeometry(new THREE.BoxGeometry(0.58, 0.72, 1.85));
     motoBodyGeo.translate(0, 0.72, 0);
     this.motoBodyInst = new THREE.InstancedMesh(motoBodyGeo, bodyMat, TRAFFIC_MOTO_COUNT);
@@ -219,19 +320,28 @@ export class TrafficSystem {
       this.taxiDetailInst,
       this.pradoBodyInst,
       this.pradoDetailInst,
+      this.minibusBodyInst,
+      this.minibusDetailInst,
       this.motoBodyInst,
       this.motoDetailInst,
       this.headlightHaloInst,
       this.contactShadowInst
     );
 
-    // Initialisation immédiate des 28 agents sur les routes de Lomé
+    // Initialisation immédiate des 36 agents sur les routes de Lomé (dont >= 8 autour de Dékon)
     this.spawnAgents();
 
     // Enrichissement progressif non-bloquant avec les vrais modèles GLB Blender (semelles y = 0, +Z avant)
     this.upgradeModelPair('/models/taxi.glb', this.taxiBodyInst, this.taxiDetailInst, registry);
     this.upgradeModelPair('/models/prado.glb', this.pradoBodyInst, this.pradoDetailInst, registry);
     this.upgradeModelPair('/models/zem125.glb', this.motoBodyInst, this.motoDetailInst, registry);
+  }
+
+  public setQuality(quality: EffectiveQuality): void {
+    this.activeMinibusLimit =
+      quality === 'eco' ? TRAFFIC_MINIBUS_ECO_COUNT : TRAFFIC_MINIBUS_COUNT;
+    this.minibusBodyInst.count = this.activeMinibusLimit;
+    this.minibusDetailInst.count = this.activeMinibusLimit;
   }
 
   private upgradeModelPair(
@@ -260,25 +370,59 @@ export class TrafficSystem {
       return;
     }
 
+    const dekonNodes = this.validNodes.filter(
+      (n) => Math.hypot(n.x - DEKON_SPAWN_X, n.z - DEKON_SPAWN_Z) < DEKON_SPAWN_RADIUS
+    );
+
     const tmpColor = new THREE.Color();
+    let dekonCursor = 0;
+
     for (let i = 0; i < TOTAL_TRAFFIC_COUNT; i += 1) {
-      const kind: TrafficVehicleKind =
-        i < TRAFFIC_TAXI_COUNT ? 'taxi' : i < TRAFFIC_CAR_COUNT ? 'prado' : 'moto';
+      let kind: TrafficVehicleKind;
+      let kindIndex: number;
+      if (i < TRAFFIC_TAXI_COUNT) {
+        kind = 'taxi';
+        kindIndex = i;
+      } else if (i < TRAFFIC_CAR_COUNT) {
+        kind = 'prado';
+        kindIndex = i - TRAFFIC_TAXI_COUNT;
+      } else if (i < TRAFFIC_CAR_COUNT + TRAFFIC_MINIBUS_COUNT) {
+        kind = 'minibus';
+        kindIndex = i - TRAFFIC_CAR_COUNT;
+      } else {
+        kind = 'moto';
+        kindIndex = i - (TRAFFIC_CAR_COUNT + TRAFFIC_MINIBUS_COUNT);
+      }
+
       const isMoto = kind === 'moto';
-      const startNode = this.validNodes[(i * 41) % this.validNodes.length];
+      // Garantit au moins 10 véhicules (4 taxis jaunes + 3 minibus blancs + 3 Zems) autour de Dékon
+      const forceDekon =
+        dekonNodes.length > 0 &&
+        ((kind === 'taxi' && kindIndex < 4) ||
+          (kind === 'minibus' && kindIndex < 3) ||
+          (kind === 'moto' && kindIndex < 3));
+
+      const startNode = forceDekon
+        ? dekonNodes[(dekonCursor++ * 7) % dekonNodes.length]
+        : this.validNodes[(i * 41) % this.validNodes.length];
       if (!startNode) {
         continue;
       }
       const nextId = startNode.neighbors[0] ?? startNode.id;
       const nextNode = this.nodesById.get(nextId) ?? startNode;
       const segLen = Math.max(1, Math.hypot(nextNode.x - startNode.x, nextNode.z - startNode.z));
-      const baseSpeedMs = isMoto ? 8.5 + (i % 5) * 1.1 : 7.2 + (i % 6) * 0.9;
+      const baseSpeedMs = isMoto
+        ? 8.5 + (i % 5) * 1.1
+        : kind === 'minibus'
+          ? 6.4 + (i % 4) * 0.75
+          : 7.2 + (i % 6) * 0.9;
 
       const agent: TrafficAgent = {
         index: i,
         kind,
+        kindIndex,
         isMoto,
-        radius: isMoto ? 0.85 : kind === 'prado' ? 1.65 : 1.5,
+        radius: isMoto ? 0.85 : kind === 'minibus' ? 1.8 : kind === 'prado' ? 1.65 : 1.5,
         fromNodeId: startNode.id,
         toNodeId: nextNode.id,
         progress: (i * 0.17) % 1,
@@ -294,19 +438,25 @@ export class TrafficSystem {
       this.agents.push(agent);
 
       if (kind === 'taxi') {
-        const hex = TAXI_PALETTE[i % TAXI_PALETTE.length] ?? 0xfacc15;
+        // Les 4 taxis spawnés à Dékon sont garantis jaune taxi Lomé
+        const hex =
+          kindIndex < 4
+            ? (TAXI_PALETTE[kindIndex % 3] ?? 0xfacc15)
+            : (TAXI_PALETTE[kindIndex % TAXI_PALETTE.length] ?? 0xfacc15);
         tmpColor.setHex(hex);
-        this.taxiBodyInst.setColorAt(i, tmpColor);
+        this.taxiBodyInst.setColorAt(kindIndex, tmpColor);
       } else if (kind === 'prado') {
-        const pradoIdx = i - TRAFFIC_TAXI_COUNT;
-        const hex = PRADO_PALETTE[pradoIdx % PRADO_PALETTE.length] ?? 0xf8fafc;
+        const hex = PRADO_PALETTE[kindIndex % PRADO_PALETTE.length] ?? 0xf8fafc;
         tmpColor.setHex(hex);
-        this.pradoBodyInst.setColorAt(pradoIdx, tmpColor);
+        this.pradoBodyInst.setColorAt(kindIndex, tmpColor);
+      } else if (kind === 'minibus') {
+        const hex = MINIBUS_PALETTE[kindIndex % MINIBUS_PALETTE.length] ?? 0xf8fafc;
+        tmpColor.setHex(hex);
+        this.minibusBodyInst.setColorAt(kindIndex, tmpColor);
       } else {
-        const motoIdx = i - TRAFFIC_CAR_COUNT;
-        const hex = MOTO_PALETTE[motoIdx % MOTO_PALETTE.length] ?? 0xfacc15;
+        const hex = MOTO_PALETTE[kindIndex % MOTO_PALETTE.length] ?? 0xfacc15;
         tmpColor.setHex(hex);
-        this.motoBodyInst.setColorAt(motoIdx, tmpColor);
+        this.motoBodyInst.setColorAt(kindIndex, tmpColor);
       }
     }
 
@@ -315,6 +465,9 @@ export class TrafficSystem {
     }
     if (this.pradoBodyInst.instanceColor) {
       this.pradoBodyInst.instanceColor.needsUpdate = true;
+    }
+    if (this.minibusBodyInst.instanceColor) {
+      this.minibusBodyInst.instanceColor.needsUpdate = true;
     }
     if (this.motoBodyInst.instanceColor) {
       this.motoBodyInst.instanceColor.needsUpdate = true;
@@ -344,11 +497,22 @@ export class TrafficSystem {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     let taxiIdx = 0;
     let pradoIdx = 0;
+    let minibusIdx = 0;
     let motoIdx = 0;
 
     for (let i = 0; i < this.agents.length; i += 1) {
       const a = this.agents[i];
       if (!a) {
+        continue;
+      }
+
+      if (a.kind === 'minibus' && a.kindIndex >= this.activeMinibusLimit) {
+        this.dummy.position.set(0, -100, 0);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(0.0001);
+        this.dummy.updateMatrix();
+        this.contactShadowInst.setMatrixAt(i, this.dummy.matrix);
+        this.headlightHaloInst.setMatrixAt(i, this.dummy.matrix);
         continue;
       }
 
@@ -417,6 +581,10 @@ export class TrafficSystem {
         this.pradoBodyInst.setMatrixAt(pradoIdx, this.dummy.matrix);
         this.pradoDetailInst.setMatrixAt(pradoIdx, this.dummy.matrix);
         pradoIdx += 1;
+      } else if (a.kind === 'minibus' && minibusIdx < this.activeMinibusLimit) {
+        this.minibusBodyInst.setMatrixAt(minibusIdx, this.dummy.matrix);
+        this.minibusDetailInst.setMatrixAt(minibusIdx, this.dummy.matrix);
+        minibusIdx += 1;
       } else if (a.kind === 'moto' && motoIdx < TRAFFIC_MOTO_COUNT) {
         this.motoBodyInst.setMatrixAt(motoIdx, this.dummy.matrix);
         this.motoDetailInst.setMatrixAt(motoIdx, this.dummy.matrix);
@@ -427,15 +595,15 @@ export class TrafficSystem {
       this.dummy.position.set(a.x, 0.08, a.z);
       this.dummy.rotation.set(0, a.headingRad, 0);
       this.dummy.scale.set(
-        a.isMoto ? 1.35 : a.kind === 'prado' ? 2.75 : 2.48,
+        a.isMoto ? 1.35 : a.kind === 'minibus' ? 2.68 : a.kind === 'prado' ? 2.75 : 2.48,
         1,
-        a.isMoto ? 2.45 : a.kind === 'prado' ? 5.3 : 4.85
+        a.isMoto ? 2.45 : a.kind === 'minibus' ? 5.75 : a.kind === 'prado' ? 5.3 : 4.85
       );
       this.dummy.updateMatrix();
       this.contactShadowInst.setMatrixAt(i, this.dummy.matrix);
 
       // Halo phares projeté juste devant le véhicule en mode nuit/sunset
-      const beamDist = a.isMoto ? 2.6 : 4.2;
+      const beamDist = a.isMoto ? 2.6 : a.kind === 'minibus' ? 4.8 : 4.2;
       this.dummy.position.set(
         a.x + Math.sin(a.headingRad) * beamDist,
         0.14,
@@ -451,6 +619,8 @@ export class TrafficSystem {
     this.taxiDetailInst.instanceMatrix.needsUpdate = true;
     this.pradoBodyInst.instanceMatrix.needsUpdate = true;
     this.pradoDetailInst.instanceMatrix.needsUpdate = true;
+    this.minibusBodyInst.instanceMatrix.needsUpdate = true;
+    this.minibusDetailInst.instanceMatrix.needsUpdate = true;
     this.motoBodyInst.instanceMatrix.needsUpdate = true;
     this.motoDetailInst.instanceMatrix.needsUpdate = true;
     this.headlightHaloInst.instanceMatrix.needsUpdate = true;
@@ -467,6 +637,9 @@ export class TrafficSystem {
     nowSec: number
   ): TrafficPlayerCollision {
     for (const a of this.agents) {
+      if (a.kind === 'minibus' && a.kindIndex >= this.activeMinibusLimit) {
+        continue;
+      }
       const dx = playerX - a.x;
       const dz = playerZ - a.z;
       const minDist = playerRadius + a.radius;
@@ -505,6 +678,9 @@ export class TrafficSystem {
       return { triggered: false, bonusFcfa: 0 };
     }
     for (const a of this.agents) {
+      if (a.kind === 'minibus' && a.kindIndex >= this.activeMinibusLimit) {
+        continue;
+      }
       if (nowSec < a.nearMissCooldownUntil) {
         continue;
       }

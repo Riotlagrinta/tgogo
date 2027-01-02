@@ -151,9 +151,16 @@ export function GameHud({
               <span className="truncate">{hud.currentDistrict}</span>
             </div>
             <p className="truncate text-[11px] font-medium text-slate-200">{hud.currentStreet}</p>
-            <span className="mt-0.5 inline-flex w-fit items-center rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-200">
-              {locationBadge}
-            </span>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+              <span className="inline-flex w-fit items-center rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-200">
+                {locationBadge}
+              </span>
+              {!isInterior && hud.cameraMode === 'orbit' && (
+                <span className="inline-flex w-fit items-center rounded-full bg-yellow-400/20 px-2 py-0.5 text-[10px] font-extrabold text-yellow-300 ring-1 ring-yellow-400/40">
+                  Maquette 3/4
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -261,15 +268,30 @@ export function GameHud({
               <LightingIcon className="h-4 w-4" />
             </button>
 
-            {!isInterior && !isOnFoot && (
+            {!isInterior && (
               <button
                 type="button"
                 onClick={onCycleCamera}
-                aria-label="Changer la caméra (C)"
-                title="Caméra [C]"
-                className="tg-panel flex h-10 w-10 items-center justify-center rounded-xl text-slate-100 transition hover:border-yellow-400"
+                aria-label={
+                  hud.cameraMode === 'orbit'
+                    ? 'Mode caméra Maquette 3/4 (C)'
+                    : 'Changer la caméra (C)'
+                }
+                title={
+                  hud.cameraMode === 'orbit' ? 'Maquette 3/4 [C]' : 'Caméra [C]'
+                }
+                className={`tg-panel flex h-10 items-center justify-center gap-1.5 rounded-xl transition hover:border-yellow-400 ${
+                  hud.cameraMode === 'orbit'
+                    ? 'border-yellow-400/80 px-2.5 text-yellow-300'
+                    : 'w-10 text-slate-100'
+                }`}
               >
-                <Camera className="h-4 w-4" />
+                <Camera className="h-4 w-4 shrink-0" />
+                {hud.cameraMode === 'orbit' && (
+                  <span className="whitespace-nowrap text-[11px] font-extrabold">
+                    Maquette 3/4
+                  </span>
+                )}
               </button>
             )}
 

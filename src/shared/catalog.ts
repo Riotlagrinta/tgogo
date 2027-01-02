@@ -377,6 +377,7 @@ export function createDefaultPlayerSave(nickname?: string): PlayerSave {
       sfxVolume: 0.75,
       musicVolume: 0.55,
       satelliteOverlay: false,
+      satelliteGround: true,
     },
     updatedAt: new Date().toISOString(),
   };

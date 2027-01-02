@@ -133,6 +133,12 @@ export class ProceduralTextures {
   public readonly concreteNormal: THREE.CanvasTexture;
   public readonly concreteRoughness: THREE.CanvasTexture;
 
+  // Textures PBR personnage (tissu coton & denim)
+  public readonly characterFabricDiffuse: THREE.CanvasTexture;
+  public readonly characterFabricNormal: THREE.CanvasTexture;
+  public readonly characterDenimDiffuse: THREE.CanvasTexture;
+  public readonly characterDenimNormal: THREE.CanvasTexture;
+
   // Motifs & effets spéciaux
   public readonly pagneWax: THREE.CanvasTexture;
   public readonly togoFlag: THREE.CanvasTexture;
@@ -220,6 +226,14 @@ export class ProceduralTextures {
     this.concreteNormal = concrete.normal;
     this.concreteRoughness = concrete.roughness;
 
+    const charFabric = this.buildCharacterFabricPbrSet();
+    this.characterFabricDiffuse = charFabric.diffuse;
+    this.characterFabricNormal = charFabric.normal;
+
+    const charDenim = this.buildCharacterDenimPbrSet();
+    this.characterDenimDiffuse = charDenim.diffuse;
+    this.characterDenimNormal = charDenim.normal;
+
     this.woodDeck = this.buildWoodDeckTexture();
     this.pagneWax = this.buildPagneWaxTexture();
     this.togoFlag = this.buildTogoFlagTexture();
@@ -274,13 +288,17 @@ export class ProceduralTextures {
       this.concreteWorkshop,
       this.concreteNormal,
       this.concreteRoughness,
+      this.characterFabricDiffuse,
+      this.characterFabricNormal,
+      this.characterDenimDiffuse,
+      this.characterDenimNormal,
       this.pagneWax,
       this.togoFlag,
       this.glowHalo,
       this.contactShadowTex
     );
 
-    // Promouvoir les 25 CanvasTextures hydratables en 512x512 avant le 1er upload WebGL2
+    // Promouvoir toutes les CanvasTextures hydratables en 512x512 avant le 1er upload WebGL2
     // (évite GL_INVALID_VALUE texStorage2D immutable 256 -> 512 lors de hydratePhotoPbr).
     const hydratedTextures: THREE.CanvasTexture[] = [
       this.asphaltPrimary,
@@ -296,9 +314,17 @@ export class ProceduralTextures {
       this.houseWallDiffuse,
       this.houseWallNormal,
       this.houseWallRoughness,
+      this.houseWallEmissive,
       this.shopWallDiffuse,
       this.shopWallNormal,
       this.shopWallRoughness,
+      this.shopWallEmissive,
+      this.towerWallDiffuse,
+      this.towerWallNormal,
+      this.towerWallRoughness,
+      this.towerWallEmissive,
+      this.hotel2FevrierDiffuse,
+      this.hotel2FevrierEmissive,
       this.sandTexture,
       this.sandNormal,
       this.sandRoughness,
@@ -308,6 +334,10 @@ export class ProceduralTextures {
       this.parkGrassDiffuse,
       this.parkGrassNormal,
       this.parkGrassRoughness,
+      this.characterFabricDiffuse,
+      this.characterFabricNormal,
+      this.characterDenimDiffuse,
+      this.characterDenimNormal,
     ];
     for (const tex of hydratedTextures) {
       this.promoteCanvasToSize(tex, 512);
@@ -326,7 +356,8 @@ export class ProceduralTextures {
   }
 
   /**
-   * Hydrate progressivement les textures procédurales avec les vraies photos PBR Poly Haven CC0
+   * Hydrate progressivement les textures procédurales avec les vraies photos Nano Banana
+   * (`/textures/photo/<name>_{diff,nor,rough,emis}.webp`) et les sols Poly Haven CC0
    * (`/textures/pbr/<name>_{diff,nor,rough}.webp`) par ordre de priorité P0 -> P1 -> P2.
    * Totalement non-bloquant et fail-safe (404/offline silencieux).
    */
@@ -358,7 +389,7 @@ export class ProceduralTextures {
       tex.needsUpdate = true;
     };
 
-    const loadSet = async (
+    const loadPbrSet = async (
       name: string,
       includeRough: boolean
     ): Promise<{
@@ -375,14 +406,36 @@ export class ProceduralTextures {
       return { diff, nor, rough };
     };
 
-    const runHydration = async (): Promise<void> => {
-      // === P0 : Routes, latérite, toits tôle ondulée, crépi résidentiel ===
-      const [asphaltSet, lateriteSet, roofSet, plasterSet] = await Promise.all([
-        loadSet('asphalt', true),
-        loadSet('laterite', true),
-        loadSet('roof_iron', true),
-        loadSet('plaster', true),
+    const loadPhotoSet = async (
+      name: string,
+      includeRough: boolean,
+      includeEmis: boolean
+    ): Promise<{
+      diff: HTMLImageElement | null;
+      nor: HTMLImageElement | null;
+      rough: HTMLImageElement | null;
+      emis: HTMLImageElement | null;
+    }> => {
+      const base = `/textures/photo/${name}`;
+      const [diff, nor, rough, emis] = await Promise.all([
+        loadImageSafe(`${base}_diff.webp`),
+        loadImageSafe(`${base}_nor.webp`),
+        includeRough ? loadImageSafe(`${base}_rough.webp`) : Promise.resolve(null),
+        includeEmis ? loadImageSafe(`${base}_emis.webp`) : Promise.resolve(null),
       ]);
+      return { diff, nor, rough, emis };
+    };
+
+    const runHydration = async (): Promise<void> => {
+      // === P0 : Routes, latérite, toits tôle rouillée & façades maisons/boutiques Nano Banana ===
+      const [asphaltSet, lateriteSet, photoRoofSet, photoHouseSet, photoShopSet] =
+        await Promise.all([
+          loadPbrSet('asphalt', true),
+          loadPbrSet('laterite', true),
+          loadPhotoSet('rusted_tin_roof', true, false),
+          loadPhotoSet('lome_house_facade', true, true),
+          loadPhotoSet('dekon_shop_facade', true, true),
+        ]);
 
       if (this.disposed) {
         return;
@@ -418,30 +471,53 @@ export class ProceduralTextures {
         p0Changed = true;
       }
 
-      if (roofSet.diff) {
-        updateTexImage(this.tinRoofDiffuse, roofSet.diff);
+      // Toits tôle rouillée Nano Banana (prioritaire sur Poly Haven roof_iron)
+      if (photoRoofSet.diff) {
+        updateTexImage(this.tinRoofDiffuse, photoRoofSet.diff);
         p0Changed = true;
       }
-      if (roofSet.nor) {
-        updateTexImage(this.tinRoofNormal, roofSet.nor);
+      if (photoRoofSet.nor) {
+        updateTexImage(this.tinRoofNormal, photoRoofSet.nor);
         p0Changed = true;
       }
-      if (roofSet.rough) {
-        updateTexImage(this.tinRoofRoughness, roofSet.rough);
+      if (photoRoofSet.rough) {
+        updateTexImage(this.tinRoofRoughness, photoRoofSet.rough);
         p0Changed = true;
       }
 
-      if (plasterSet.diff) {
-        const houseComp = this.composePhotoHouseWallCanvas(plasterSet.diff);
-        updateTexImage(this.houseWallDiffuse, houseComp);
+      // Maisons Lomé 100 % photo Nano Banana (sans fillRect / sans overlay procédural)
+      if (photoHouseSet.diff) {
+        updateTexImage(this.houseWallDiffuse, photoHouseSet.diff);
         p0Changed = true;
       }
-      if (plasterSet.nor) {
-        updateTexImage(this.houseWallNormal, plasterSet.nor);
+      if (photoHouseSet.nor) {
+        updateTexImage(this.houseWallNormal, photoHouseSet.nor);
         p0Changed = true;
       }
-      if (plasterSet.rough) {
-        updateTexImage(this.houseWallRoughness, plasterSet.rough);
+      if (photoHouseSet.rough) {
+        updateTexImage(this.houseWallRoughness, photoHouseSet.rough);
+        p0Changed = true;
+      }
+      if (photoHouseSet.emis) {
+        updateTexImage(this.houseWallEmissive, photoHouseSet.emis);
+        p0Changed = true;
+      }
+
+      // Boutiques Dékon 100 % photo Nano Banana (sans fillRect / sans overlay procédural)
+      if (photoShopSet.diff) {
+        updateTexImage(this.shopWallDiffuse, photoShopSet.diff);
+        p0Changed = true;
+      }
+      if (photoShopSet.nor) {
+        updateTexImage(this.shopWallNormal, photoShopSet.nor);
+        p0Changed = true;
+      }
+      if (photoShopSet.rough) {
+        updateTexImage(this.shopWallRoughness, photoShopSet.rough);
+        p0Changed = true;
+      }
+      if (photoShopSet.emis) {
+        updateTexImage(this.shopWallEmissive, photoShopSet.emis);
         p0Changed = true;
       }
 
@@ -449,10 +525,12 @@ export class ProceduralTextures {
         onUpgrade?.();
       }
 
-      // === P1 : Béton boutiques & sable plage ===
-      const [concreteSet, sandSet] = await Promise.all([
-        loadSet('concrete', !skipLowPriorityRough),
-        loadSet('sand', !skipLowPriorityRough),
+      // === P1 : Hôtel 2 Février / Tours, Personnage (tissu + denim) & Sable plage ===
+      const [hotelCurtainSet, fabricSet, denimSet, sandSet] = await Promise.all([
+        loadPhotoSet('hotel2fev_curtain', !skipLowPriorityRough, true),
+        loadPhotoSet('character_fabric', false, false),
+        loadPhotoSet('character_denim', false, false),
+        loadPbrSet('sand', !skipLowPriorityRough),
       ]);
 
       if (this.disposed) {
@@ -460,17 +538,40 @@ export class ProceduralTextures {
       }
 
       let p1Changed = false;
-      if (concreteSet.diff) {
-        const shopComp = this.composePhotoShopWallCanvas(concreteSet.diff);
-        updateTexImage(this.shopWallDiffuse, shopComp);
+      if (hotelCurtainSet.diff) {
+        updateTexImage(this.hotel2FevrierDiffuse, hotelCurtainSet.diff);
+        updateTexImage(this.towerWallDiffuse, hotelCurtainSet.diff);
         p1Changed = true;
       }
-      if (concreteSet.nor) {
-        updateTexImage(this.shopWallNormal, concreteSet.nor);
+      if (hotelCurtainSet.nor) {
+        updateTexImage(this.towerWallNormal, hotelCurtainSet.nor);
         p1Changed = true;
       }
-      if (concreteSet.rough) {
-        updateTexImage(this.shopWallRoughness, concreteSet.rough);
+      if (hotelCurtainSet.rough) {
+        updateTexImage(this.towerWallRoughness, hotelCurtainSet.rough);
+        p1Changed = true;
+      }
+      if (hotelCurtainSet.emis) {
+        updateTexImage(this.hotel2FevrierEmissive, hotelCurtainSet.emis);
+        updateTexImage(this.towerWallEmissive, hotelCurtainSet.emis);
+        p1Changed = true;
+      }
+
+      if (fabricSet.diff) {
+        updateTexImage(this.characterFabricDiffuse, fabricSet.diff);
+        p1Changed = true;
+      }
+      if (fabricSet.nor) {
+        updateTexImage(this.characterFabricNormal, fabricSet.nor);
+        p1Changed = true;
+      }
+
+      if (denimSet.diff) {
+        updateTexImage(this.characterDenimDiffuse, denimSet.diff);
+        p1Changed = true;
+      }
+      if (denimSet.nor) {
+        updateTexImage(this.characterDenimNormal, denimSet.nor);
         p1Changed = true;
       }
 
@@ -491,10 +592,10 @@ export class ProceduralTextures {
         onUpgrade?.();
       }
 
-      // === P2 : Pavés trottoirs & herbe parcs ===
-      const [cobbleSet, parkSet] = await Promise.all([
-        loadSet('cobble', !skipLowPriorityRough),
-        loadSet('park', !skipLowPriorityRough),
+      // === P2 : Trottoirs dallés Nano Banana & Herbe parcs Poly Haven ===
+      const [sidewalkPhotoSet, parkSet] = await Promise.all([
+        loadPhotoSet('sidewalk_tiles', !skipLowPriorityRough, false),
+        loadPbrSet('park', !skipLowPriorityRough),
       ]);
 
       if (this.disposed) {
@@ -502,16 +603,16 @@ export class ProceduralTextures {
       }
 
       let p2Changed = false;
-      if (cobbleSet.diff) {
-        updateTexImage(this.sidewalkDiffuse, cobbleSet.diff);
+      if (sidewalkPhotoSet.diff) {
+        updateTexImage(this.sidewalkDiffuse, sidewalkPhotoSet.diff);
         p2Changed = true;
       }
-      if (cobbleSet.nor) {
-        updateTexImage(this.sidewalkNormal, cobbleSet.nor);
+      if (sidewalkPhotoSet.nor) {
+        updateTexImage(this.sidewalkNormal, sidewalkPhotoSet.nor);
         p2Changed = true;
       }
-      if (cobbleSet.rough) {
-        updateTexImage(this.sidewalkRoughness, cobbleSet.rough);
+      if (sidewalkPhotoSet.rough) {
+        updateTexImage(this.sidewalkRoughness, sidewalkPhotoSet.rough);
         p2Changed = true;
       }
 
@@ -739,17 +840,6 @@ export class ProceduralTextures {
     }
   }
 
-  private composePhotoHouseWallCanvas(photo: HTMLImageElement): HTMLCanvasElement {
-    const size = 512;
-    const { canvas, ctx } = createCanvas(size, size);
-    ctx.drawImage(photo, 0, 0, size, size);
-    // Rehausse légèrement la luminosité du crépi afin que `vertexColors` (`wc`) reste fidèle
-    ctx.fillStyle = 'rgba(252, 248, 240, 0.28)';
-    ctx.fillRect(0, 0, size, size);
-    this.drawHouseWallOverlay(ctx, size);
-    return canvas;
-  }
-
   /**
    * Superpose des devantures boutiques loméennes (auvents, vitrines, fenêtres étage)
    * sur un fond béton (procédural ou photo Poly Haven).
@@ -861,16 +951,6 @@ export class ProceduralTextures {
         emisCtx.fillRect(sh.x + 10 * s, sy + 5 * s, sh.w - 20 * s, 10 * s);
       }
     }
-  }
-
-  private composePhotoShopWallCanvas(photo: HTMLImageElement): HTMLCanvasElement {
-    const size = 512;
-    const { canvas, ctx } = createCanvas(size, size);
-    ctx.drawImage(photo, 0, 0, size, size);
-    ctx.fillStyle = 'rgba(248, 246, 242, 0.26)';
-    ctx.fillRect(0, 0, size, size);
-    this.drawShopWallOverlay(ctx, size);
-    return canvas;
   }
 
   private buildTinRoofPbrSet(): {
@@ -1598,6 +1678,72 @@ export class ProceduralTextures {
       diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
       normal: buildNormalTextureFromHeight(heightMap, size, 1.4),
       roughness: buildRoughnessTextureFromHeight(heightMap, size, 0.2, 0.52, true),
+    };
+  }
+
+  private buildCharacterFabricPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const weaveNoise = generateTileableFbm(size, 14, 3, 919);
+    const heightMap = new Float32Array(size * size);
+    const { canvas, ctx } = createCanvas(size, size);
+    const img = ctx.createImageData(size, size);
+
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const i = y * size + x;
+        const n = weaveNoise[i] ?? 0.5;
+        const warp = Math.sin(x * Math.PI * 0.5) * 0.5 + 0.5;
+        const weft = Math.sin(y * Math.PI * 0.5) * 0.5 + 0.5;
+        const weave = (x + y) % 2 === 0 ? warp : weft;
+        heightMap[i] = weave * 0.55 + n * 0.45;
+        const lum = Math.max(195, Math.min(250, Math.round(224 + (weave - 0.5) * 18 + (n - 0.5) * 16)));
+        const idx = i * 4;
+        img.data[idx] = lum;
+        img.data[idx + 1] = lum;
+        img.data[idx + 2] = Math.max(0, lum - 3);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    return {
+      diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.4),
+    };
+  }
+
+  private buildCharacterDenimPbrSet(): {
+    diffuse: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const denimNoise = generateTileableFbm(size, 12, 3, 947);
+    const heightMap = new Float32Array(size * size);
+    const { canvas, ctx } = createCanvas(size, size);
+    const img = ctx.createImageData(size, size);
+
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const i = y * size + x;
+        const n = denimNoise[i] ?? 0.5;
+        // Sergé diagonal typique du denim
+        const twill = Math.sin(((x + y) / 4) * Math.PI) * 0.5 + 0.5;
+        heightMap[i] = twill * 0.6 + n * 0.4;
+        const idx = i * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(44 + twill * 18 + (n - 0.5) * 18)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(62 + twill * 22 + (n - 0.5) * 20)));
+        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(92 + twill * 28 + (n - 0.5) * 22)));
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    return {
+      diffuse: finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy: 4 }),
+      normal: buildNormalTextureFromHeight(heightMap, size, 1.7),
     };
   }
 

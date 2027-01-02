@@ -269,7 +269,7 @@ const PlayerIdSchema = z
   .max(64)
   .regex(/^[a-zA-Z0-9_-]+$/, 'Identifiant joueur invalide');
 
-export const PlayerSaveSchema: z.ZodType<PlayerSave> = z.object({
+const PlayerSaveObjectSchema = z.object({
   schemaVersion: z.literal(1),
   playerId: PlayerIdSchema,
   nickname: NicknameSchema,
@@ -293,9 +293,18 @@ export const PlayerSaveSchema: z.ZodType<PlayerSave> = z.object({
     sfxVolume: z.number().min(0).max(1),
     musicVolume: z.number().min(0).max(1),
     satelliteOverlay: z.boolean(),
+    satelliteGround: z.boolean().default(true),
   }),
   updatedAt: z.string().datetime(),
 });
+
+// Vérification statique stricte de conformité de la sortie avec PlayerSave
+const _assertPlayerSaveOutput: z.ZodType<PlayerSave, z.ZodTypeDef, unknown> =
+  PlayerSaveObjectSchema;
+void _assertPlayerSaveOutput;
+
+export const PlayerSaveSchema: z.ZodType<PlayerSave> =
+  PlayerSaveObjectSchema as unknown as z.ZodType<PlayerSave>;
 
 export const RegisterPlayerRequestSchema = z.object({
   playerId: PlayerIdSchema.optional(),

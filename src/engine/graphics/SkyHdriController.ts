@@ -19,16 +19,16 @@ interface SkyThemeConfig {
 
 const SKY_THEMES: Record<LightingPreset, SkyThemeConfig> = {
   sun: {
-    zenithColor: 0x0f67c4,
-    horizonColor: 0xa6e1fa,
-    nadirColor: 0xd9c6a3,
+    zenithColor: 0x4b87c2,
+    horizonColor: 0xd7e7f2,
+    nadirColor: 0xc2b29b,
     sunColor: 0xfff3c4,
     cloudTint: 0xffffff,
     cloudShadow: 0xb9d7ee,
     cloudCoverage: 0.48,
     starIntensity: 0.0,
-    sunDirection: [0.46, 0.78, -0.42],
-    envIntensity: 1.05,
+    sunDirection: [0.54, 0.68, 0.49],
+    envIntensity: 0.9,
     sunDiscSharpness: 420.0,
     mieStrength: 0.55,
   },

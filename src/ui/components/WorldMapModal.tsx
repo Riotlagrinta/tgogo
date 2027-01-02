@@ -36,6 +36,13 @@ interface WorldMapModalProps {
   satelliteEnabled: boolean;
   onToggleSatellite: (enabled: boolean) => void;
   onTeleportToLandmark: (landmarkId: InteriorId) => void;
+  onTeleportToCoords: (
+    x: number,
+    z: number,
+    headingRad: number,
+    title: string,
+    subtitle: string
+  ) => void;
   onClose: () => void;
 }
 
@@ -76,6 +83,7 @@ export function WorldMapModal({
   satelliteEnabled,
   onToggleSatellite,
   onTeleportToLandmark,
+  onTeleportToCoords,
   onClose,
 }: WorldMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -420,6 +428,36 @@ export function WorldMapModal({
       }
     }
 
+    // 7b. Repère visuel vedette jaune/rouge du Carrefour de Dékon (1060, -883.8)
+    {
+      const dkX = toCanvasX(1060);
+      const dkY = toCanvasY(-883.8);
+      ctx.beginPath();
+      ctx.arc(dkX, dkY, 15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.24)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(dkX, dkY, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#FACC15';
+      ctx.fill();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#DC2626';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(dkX, dkY, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#DC2626';
+      ctx.fill();
+
+      ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#0B1220';
+      ctx.fillText('Carrefour Dékon', dkX + 12, dkY + 4);
+      ctx.fillStyle = '#FDE047';
+      ctx.fillText('Carrefour Dékon', dkX + 11, dkY + 3);
+    }
+
     // 8. Cible de mission active
     if (activeMission) {
       const mx = toCanvasX(activeMission.targetPosition[0]);
@@ -651,6 +689,59 @@ export function WorldMapModal({
           </div>
 
           <div className="tg-scroll-thin flex-1 space-y-2 overflow-y-auto p-3">
+            {/* Bouton vedette Carrefour de Dékon */}
+            <div className="rounded-2xl border-2 border-yellow-400/70 bg-gradient-to-br from-red-950/75 via-slate-900 to-amber-950/55 p-3 shadow-lg shadow-amber-950/30">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPoiKey('carrefour_dekon');
+                  setCenter([1060, -883.8]);
+                  setPxPerMeter((z) => Math.max(z, 1.15));
+                }}
+                className="flex w-full items-start gap-2.5 text-left"
+              >
+                <span className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full bg-yellow-400 ring-2 ring-red-600" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-extrabold text-yellow-200">
+                      Carrefour de Dékon
+                    </span>
+                    <span className="shrink-0 rounded-full bg-red-600/90 px-2 py-0.5 text-[10px] font-extrabold text-yellow-200">
+                      VEDETTE
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    Cœur commerçant • Bd du 13 Janvier
+                  </p>
+                </div>
+              </button>
+
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canTeleport}
+                  onClick={() => {
+                    onTeleportToCoords(
+                      1014,
+                      -880,
+                      Math.PI * 0.5,
+                      'Carrefour de Dékon',
+                      'Cœur commerçant • Bd du 13 Janvier'
+                    );
+                    onClose();
+                  }}
+                  className={`inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition ${
+                    canTeleport
+                      ? 'bg-gradient-to-r from-yellow-400 to-amber-400 text-slate-950 shadow-md hover:from-yellow-300 hover:to-amber-300'
+                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                  }`}
+                >
+                  <Navigation className="h-3.5 w-3.5" />
+                  <span>Carrefour de Dékon</span>
+                </button>
+              </div>
+            </div>
+
             {pois.map((poi) => {
               const active = selectedPoi?.key === poi.key;
               return (

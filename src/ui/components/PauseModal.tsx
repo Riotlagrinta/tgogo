@@ -4,6 +4,7 @@ import {
   Map as MapIcon,
   Moon,
   Play,
+  Satellite,
   Sun,
   Sunset,
 } from 'lucide-react';
@@ -13,9 +14,11 @@ interface PauseModalProps {
   open: boolean;
   lighting: LightingPreset;
   touchEnabled: boolean;
+  satelliteGround: boolean;
   onResume: () => void;
   onOpenWorldMap: () => void;
   onCycleLighting: () => void;
+  onToggleSatelliteGround: () => void;
   onToggleTouch: () => void;
   onReturnToMenu: () => void;
 }
@@ -30,9 +33,11 @@ export function PauseModal({
   open,
   lighting,
   touchEnabled,
+  satelliteGround,
   onResume,
   onOpenWorldMap,
   onCycleLighting,
+  onToggleSatelliteGround,
   onToggleTouch,
   onReturnToMenu,
 }: PauseModalProps) {
@@ -85,6 +90,17 @@ export function PauseModal({
             >
               <Icon className="h-4 w-4 text-yellow-300" />
               <span>{label}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleSatelliteGround}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-slate-900 px-4 text-xs font-bold text-white transition hover:border-yellow-400/60 hover:bg-slate-800 sm:text-sm"
+            >
+              <Satellite
+                className={`h-4 w-4 ${satelliteGround ? 'text-emerald-300' : 'text-slate-400'}`}
+              />
+              <span>Sol Satellite 3D : {satelliteGround ? 'Activé' : 'Désactivé'}</span>
             </button>
 
             <button

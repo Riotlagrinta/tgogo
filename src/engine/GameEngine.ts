@@ -33,16 +33,57 @@ import { TrafficSystem } from './sim/TrafficSystem';
 import { VehiclePhysics } from './sim/VehiclePhysics';
 import { BuildingOverrideManager } from './world/BuildingOverrideManager';
 import { CityBuilder } from './world/CityBuilder';
+import { DekonHeroBuilder } from './world/DekonHeroBuilder';
 import { LandmarksBuilder } from './world/LandmarksBuilder';
 import { LightingController } from './world/LightingController';
 import { ProceduralTextures } from './world/ProceduralTextures';
-import { TileStreamingManager } from './world/TileStreamingManager';
+import { SatelliteGroundManager } from './world/SatelliteGroundManager';
+import { type TileExclusionZone, TileStreamingManager } from './world/TileStreamingManager';
 import {
   type CharacterRig,
   type VehicleRig,
   createCharacterMesh,
   createVehicleMesh,
 } from './world/VehicleFactory';
+
+interface DeviceProfile {
+  readonly isIos: boolean;
+  readonly isMobile: boolean;
+}
+
+function detectDeviceProfile(): DeviceProfile {
+  if (typeof navigator === 'undefined') {
+    return { isIos: false, isMobile: false };
+  }
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const coarsePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const isMobile =
+    isIos ||
+    /Android|Mobi|Mobile/i.test(ua) ||
+    (coarsePointer && typeof window !== 'undefined' && window.innerWidth <= 1024);
+  return { isIos, isMobile };
+}
+
+const INITIAL_SPAWN_TARGET: readonly [number, number] = [138, -78];
+const INITIAL_SPAWN_HEADING = 0.68;
+
+const TILE_EXCLUSION_ZONES: readonly TileExclusionZone[] = [
+  // 4 immeubles d'angle Dékon (modèles Blender héroïques)
+  { x: 1012, z: -932, radius: 28 },
+  { x: 1108, z: -930, radius: 28 },
+  { x: 1014, z: -835, radius: 28 },
+  { x: 1112, z: -835, radius: 28 },
+  // Rond-point central Carrefour de Dékon
+  { x: 1060, z: -883.8, radius: 32 },
+  // Parvis & tour Hôtel 2 Février
+  { x: 199.2, z: -110.6, radius: 72 },
+];
 
 export interface EngineToastEvent {
   readonly id: string;
@@ -124,7 +165,9 @@ export class TgogoEngine {
   private readonly textures: ProceduralTextures;
   private readonly lighting: LightingController;
   private readonly city: CityBuilder;
+  private readonly satelliteGround: SatelliteGroundManager;
   private readonly landmarks: LandmarksBuilder;
+  private readonly dekonHero: DekonHeroBuilder;
   private readonly godRays: VolumetricGodRays;
   private readonly particles: ParticleSystem;
   private readonly postFx: PostFxPipeline;
@@ -137,6 +180,7 @@ export class TgogoEngine {
   private readonly interiors: InteriorManager;
   private readonly sound: SoundEngine;
   private readonly input: InputController;
+  private readonly deviceProfile: DeviceProfile;
 
   private readonly vehiclePhysics: VehiclePhysics;
   private readonly footController = new PlayerFootController();
@@ -200,10 +244,11 @@ export class TgogoEngine {
     this.mapData = mapData;
     this.save = { ...initialSave, settings: { ...initialSave.settings } };
     this.callbacks = callbacks;
+    this.deviceProfile = detectDeviceProfile();
 
-    // 1. Renderer WebGL optimisé Intel UHD Graphics / Android modeste (zéro EffectComposer)
+    // 1. Renderer WebGL optimisé Intel UHD Graphics / Safari iPhone iOS (zéro EffectComposer)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.deviceProfile.isIos,
       powerPreference: 'high-performance',
       alpha: false,
     });
@@ -211,7 +256,7 @@ export class TgogoEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.98;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -223,7 +268,7 @@ export class TgogoEngine {
     const height = Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, 2800);
 
-    // 2. Scène extérieure Lomé & systèmes Ultra Engine (HDRI IBL + PBR + Volumétrique + Post-FX)
+    // 2. Scène extérieure Lomé & systèmes Ultra Engine (HDRI IBL + PBR + Sol Satellite 3D + Post-FX)
     this.outdoorScene = new THREE.Scene();
     this.textures = new ProceduralTextures();
     this.lighting = new LightingController(
@@ -234,6 +279,14 @@ export class TgogoEngine {
 
     this.city = new CityBuilder(mapData, this.textures, this.lighting, this.outdoorRegistry);
     this.outdoorScene.add(this.city.group);
+
+    this.satelliteGround = new SatelliteGroundManager(
+      mapData,
+      this.textures,
+      this.deviceProfile.isIos,
+      this.outdoorRegistry
+    );
+    this.outdoorScene.add(this.satelliteGround.group);
 
     this.landmarks = new LandmarksBuilder(
       mapData,
@@ -250,6 +303,14 @@ export class TgogoEngine {
       skipCoreBuildings: Boolean(mapData.tilesManifest),
     });
 
+    this.dekonHero = new DekonHeroBuilder(
+      this.textures,
+      this.lighting,
+      this.spatialGrid,
+      this.outdoorRegistry
+    );
+    this.outdoorScene.add(this.dekonHero.group);
+
     if (mapData.tilesManifest) {
       this.tileStreamer = new TileStreamingManager(
         mapData.tilesManifest,
@@ -257,7 +318,8 @@ export class TgogoEngine {
         this.textures,
         this.lighting,
         this.spatialGrid,
-        this.outdoorRegistry
+        this.outdoorRegistry,
+        TILE_EXCLUSION_ZONES
       );
       this.outdoorScene.add(this.tileStreamer.group);
 
@@ -302,15 +364,19 @@ export class TgogoEngine {
       this.renderer,
       width,
       height,
-      Math.min(1.5, window.devicePixelRatio || 1)
+      Math.min(1.5, window.devicePixelRatio || 1),
+      this.deviceProfile.isIos
     );
 
-    // 4. Véhicule & avatar joueur
+    // 4. Véhicule & avatar joueur (spawn face au parvis / fontaines / tour Hôtel 2 Février)
     const upgrades = this.save.vehicleUpgrades[this.save.selectedVehicleId];
     this.vehiclePhysics = new VehiclePhysics(this.save.selectedVehicleId, upgrades);
 
-    const spawnPos = this.findSafeSpawnRoadPosition(95, 18);
-    this.vehiclePhysics.resetAt(spawnPos[0], spawnPos[1], -0.45);
+    const spawnPos = this.findSafeSpawnRoadPosition(
+      INITIAL_SPAWN_TARGET[0],
+      INITIAL_SPAWN_TARGET[1]
+    );
+    this.vehiclePhysics.resetAt(spawnPos[0], spawnPos[1], INITIAL_SPAWN_HEADING);
 
     this.playerVehicleRig = this.spawnVehicleRig(this.save.selectedVehicleId);
     this.syncVehicleMeshTransform();
@@ -337,17 +403,20 @@ export class TgogoEngine {
       },
     });
 
-    // 6. Application des réglages initiaux & hydratation PBR Poly Haven non-bloquante
+    // 6. Application des réglages initiaux & hydratation PBR Nano Banana / Poly Haven non-bloquante
     this.setQuality(this.save.settings.quality);
     this.setLighting(this.save.settings.lighting);
+    this.setSatelliteGround(this.save.settings.satelliteGround);
     this.setRadio(this.save.settings.radio);
     this.sound.setVolumes(this.save.settings.sfxVolume, this.save.settings.musicVolume);
     this.sound.setVehicleCategory(VEHICLES[this.save.selectedVehicleId].category);
 
-    this.tileStreamer?.prioritizeAt(92, -48);
+    this.tileStreamer?.prioritizeAt(spawnPos[0], spawnPos[1]);
+    this.satelliteGround.prioritizeAt(spawnPos[0], spawnPos[1]);
     this.textures.hydratePhotoPbr(this.effectiveQuality, () => {
       if (!this.disposed) {
         this.city.refreshTextures();
+        this.satelliteGround.refreshDetailTextures();
       }
     });
 
@@ -403,11 +472,12 @@ export class TgogoEngine {
     this.effectiveQuality = q;
     const rawDpr = window.devicePixelRatio || 1;
     const preset = this.save.settings.quality;
+    const isMobileOrIos = this.deviceProfile.isMobile || this.deviceProfile.isIos;
     const targetDpr =
       q === 'eco'
         ? 1.0
         : preset === 'high'
-          ? Math.min(2.0, rawDpr)
+          ? Math.min(isMobileOrIos ? 1.75 : 2.0, rawDpr)
           : Math.min(1.5, rawDpr);
     this.renderer.setPixelRatio(targetDpr);
 
@@ -415,6 +485,8 @@ export class TgogoEngine {
     const shadowPreset: QualityPreset = q === 'eco' ? 'eco' : preset;
     this.lighting.setShadowQuality(shadowPreset);
     this.tileStreamer?.setQuality(q);
+    this.satelliteGround.setQuality(q, isMobileOrIos);
+    this.traffic.setQuality(q);
     this.pedestrians.setQuality(q);
 
     const w = Math.max(1, this.container.clientWidth);
@@ -448,20 +520,24 @@ export class TgogoEngine {
       this.playerVehicleRig.riderPivot.visible = true;
     }
 
-    const spawn = this.findSafeSpawnRoadPosition(95, 18);
-    this.vehiclePhysics.resetAt(spawn[0], spawn[1], -0.45);
+    const spawn = this.findSafeSpawnRoadPosition(
+      INITIAL_SPAWN_TARGET[0],
+      INITIAL_SPAWN_TARGET[1]
+    );
+    this.vehiclePhysics.resetAt(spawn[0], spawn[1], INITIAL_SPAWN_HEADING);
     this.vehiclePhysics.addNitro(1);
     this.syncVehicleMeshTransform();
     this.tileStreamer?.prioritizeAt(spawn[0], spawn[1]);
+    this.satelliteGround.prioritizeAt(spawn[0], spawn[1]);
 
     // Place la caméra directement derrière le véhicule pour une transition nette
-    this.camOrbitYawOffset = 0;
-    this.camOrbitPitch = 0.28;
+    this.camOrbitYawOffset = this.cameraMode === 'orbit' ? Math.PI * 0.22 : 0;
+    this.camOrbitPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
     this.camZoomOffset = 0;
-    this.camFootYaw = -0.45 + Math.PI;
+    this.camFootYaw = INITIAL_SPAWN_HEADING + Math.PI;
     this.camFootPitch = 0.3;
-    const backX = spawn[0] - Math.sin(-0.45) * 9;
-    const backZ = spawn[1] - Math.cos(-0.45) * 9;
+    const backX = spawn[0] - Math.sin(INITIAL_SPAWN_HEADING) * 9;
+    const backZ = spawn[1] - Math.cos(INITIAL_SPAWN_HEADING) * 9;
     this.camCurrentPos.set(backX, 4.8, backZ);
     this.camCurrentLook.set(spawn[0], 1.4, spawn[1]);
 
@@ -544,9 +620,16 @@ export class TgogoEngine {
     // Mise à jour live des ambiances / réglages
     this.setLighting(save.settings.lighting);
     this.setQuality(save.settings.quality);
+    this.setSatelliteGround(save.settings.satelliteGround);
     this.setRadio(save.settings.radio);
     this.sound.setVolumes(save.settings.sfxVolume, save.settings.musicVolume);
     this.interiors.syncSave(save);
+  }
+
+  public setSatelliteGround(enabled: boolean): void {
+    this.save.settings.satelliteGround = enabled;
+    this.satelliteGround.setEnabled(enabled);
+    this.city.setSatelliteActive(enabled);
   }
 
   public setLighting(preset: LightingPreset): void {
@@ -576,17 +659,31 @@ export class TgogoEngine {
     if (this.phase !== 'playing') {
       return;
     }
-    this.camOrbitYawOffset = 0;
     this.camZoomOffset = 0;
     if (this.isOnFootOutdoor) {
-      this.camFootYaw = this.footController.headingRad + Math.PI;
-      this.camFootPitch = 0.3;
+      // À pied : bascule entre vue libre 3e personne ('chase') et Maquette 3/4 ('orbit')
+      this.cameraMode = this.cameraMode === 'orbit' ? 'chase' : 'orbit';
+      if (this.cameraMode === 'orbit') {
+        this.camOrbitYawOffset = Math.PI * 0.22;
+        this.camOrbitPitch = 0.62;
+      } else {
+        this.camOrbitYawOffset = 0;
+        this.camFootYaw = this.footController.headingRad + Math.PI;
+        this.camFootPitch = 0.3;
+      }
+      this.emitHudNow();
       return;
     }
     const order: readonly CameraMode[] = ['chase', 'hood', 'orbit'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length] ?? 'chase';
-    this.camOrbitPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
+    if (this.cameraMode === 'orbit') {
+      this.camOrbitYawOffset = Math.PI * 0.22;
+      this.camOrbitPitch = 0.62;
+    } else {
+      this.camOrbitYawOffset = 0;
+      this.camOrbitPitch = 0.28;
+    }
     this.emitHudNow();
   }
 
@@ -621,6 +718,7 @@ export class TgogoEngine {
         this.vehiclePhysics.resetAt(safe.x, safe.z, lm.rotationY + Math.PI);
         this.syncVehicleMeshTransform();
         this.tileStreamer?.prioritizeAt(safe.x, safe.z);
+        this.satelliteGround.prioritizeAt(safe.x, safe.z);
       }
     }
 
@@ -653,6 +751,25 @@ export class TgogoEngine {
     if (!lm) {
       return;
     }
+    const spawnOffset = 5.5;
+    const targetX = lm.entrancePosition[0] - Math.sin(lm.rotationY) * spawnOffset;
+    const targetZ = lm.entrancePosition[1] - Math.cos(lm.rotationY) * spawnOffset;
+    this.teleportToCoords(
+      targetX,
+      targetZ,
+      lm.rotationY,
+      `Téléportation : ${lm.name}`,
+      lm.subtitle
+    );
+  }
+
+  public teleportToCoords(
+    x: number,
+    z: number,
+    headingRad: number,
+    title: string,
+    subtitle: string
+  ): void {
     if (this.activeInterior) {
       this.exitInteriorInternal(true);
     }
@@ -662,27 +779,40 @@ export class TgogoEngine {
       this.playerVehicleRig.riderPivot.visible = true;
     }
 
-    const spawnOffset = 5.5;
-    const targetX = lm.entrancePosition[0] - Math.sin(lm.rotationY) * spawnOffset;
-    const targetZ = lm.entrancePosition[1] - Math.cos(lm.rotationY) * spawnOffset;
     const safe = this.spatialGrid.resolveCircle(
-      targetX,
-      targetZ,
+      x,
+      z,
       this.vehiclePhysics.getRadius() + 0.5
     );
-    this.vehiclePhysics.resetAt(safe.x, safe.z, lm.rotationY);
+    this.vehiclePhysics.resetAt(safe.x, safe.z, headingRad);
     this.syncVehicleMeshTransform();
     this.tileStreamer?.prioritizeAt(safe.x, safe.z);
-    this.camOrbitYawOffset = 0;
-    this.camOrbitPitch = 0.28;
+    this.satelliteGround.prioritizeAt(safe.x, safe.z);
+
     this.camZoomOffset = 0;
-    this.camCurrentPos.set(
-      safe.x - Math.sin(lm.rotationY) * 8.5,
-      4.8,
-      safe.z - Math.cos(lm.rotationY) * 8.5
-    );
+    if (this.cameraMode === 'orbit') {
+      this.camOrbitYawOffset = Math.PI * 0.22;
+      this.camOrbitPitch = 0.62;
+      const orbitYaw = headingRad + Math.PI + this.camOrbitYawOffset;
+      const dist = 36;
+      this.camCurrentPos.set(
+        safe.x + Math.sin(orbitYaw) * dist * Math.cos(this.camOrbitPitch),
+        1.5 + Math.sin(this.camOrbitPitch) * dist,
+        safe.z + Math.cos(orbitYaw) * dist * Math.cos(this.camOrbitPitch)
+      );
+      this.camCurrentLook.set(safe.x, 1.5, safe.z);
+    } else {
+      this.camOrbitYawOffset = 0;
+      this.camOrbitPitch = 0.28;
+      this.camCurrentPos.set(
+        safe.x - Math.sin(headingRad) * 8.5,
+        4.8,
+        safe.z - Math.cos(headingRad) * 8.5
+      );
+      this.camCurrentLook.set(safe.x, 1.4, safe.z);
+    }
     this.sound.playPortal();
-    this.emitToast(`Téléportation : ${lm.name}`, lm.subtitle, 'cyan');
+    this.emitToast(title, subtitle, 'cyan');
     this.emitHudNow();
   }
 
@@ -739,8 +869,10 @@ export class TgogoEngine {
         if (this.playerVehicleRig.riderPivot) {
           this.playerVehicleRig.riderPivot.visible = true;
         }
-        this.camOrbitYawOffset = 0;
-        this.camOrbitPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
+        if (this.cameraMode !== 'orbit') {
+          this.camOrbitYawOffset = 0;
+          this.camOrbitPitch = 0.28;
+        }
         this.sound.playPickup();
         this.emitHudNow();
       }
@@ -936,11 +1068,17 @@ export class TgogoEngine {
 
   private updateMenuCinematic(dt: number): void {
     const preset = this.lighting.getPreset();
+    const godRaysQuality: Exclude<QualityPreset, 'auto'> =
+      this.deviceProfile.isIos && this.save.settings.quality !== 'high'
+        ? 'eco'
+        : this.effectiveQuality;
     this.lighting.followTarget(85, -45, this.elapsedSec);
     this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
-    this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
+    this.dekonHero.update(this.elapsedSec);
+    this.godRays.update(this.elapsedSec, preset, godRaysQuality);
     this.tileStreamer?.update(92, -48);
+    this.satelliteGround.update(92, -48);
     this.traffic.update(dt, 9999, 9999, preset);
     this.pedestrians.update(dt, 92, -48);
     this.particles.update(dt, {
@@ -977,11 +1115,15 @@ export class TgogoEngine {
     const preset = this.lighting.getPreset();
 
     if (this.isOnFootOutdoor) {
-      // Marche à pied dans Lomé orientée directement par la caméra libre (glisser à droite / souris)
+      // Marche à pied dans Lomé orientée directement par la caméra active (libre ou Maquette 3/4)
+      const activeFootCamYaw =
+        this.cameraMode === 'orbit'
+          ? this.camFootYaw + this.camOrbitYawOffset
+          : this.camFootYaw;
       this.footController.step(
         dt,
         controls,
-        this.camFootYaw,
+        activeFootCamYaw,
         { kind: 'outdoor', spatialGrid: this.spatialGrid },
         this.outdoorFootRig
       );
@@ -1052,11 +1194,17 @@ export class TgogoEngine {
     const [px, pz] = this.getActiveOutdoorPosition();
 
     // Mise à jour environnement PBR/Volumétrique, particules, trafic & missions
+    const godRaysQuality: Exclude<QualityPreset, 'auto'> =
+      this.deviceProfile.isIos && this.save.settings.quality !== 'high'
+        ? 'eco'
+        : this.effectiveQuality;
     this.lighting.followTarget(px, pz, this.elapsedSec);
     this.city.update(dt, this.elapsedSec, preset, this.lighting.getSunDirection());
     this.landmarks.update(dt, this.elapsedSec, preset);
-    this.godRays.update(this.elapsedSec, preset, this.effectiveQuality);
+    this.dekonHero.update(this.elapsedSec);
+    this.godRays.update(this.elapsedSec, preset, godRaysQuality);
     this.tileStreamer?.update(px, pz);
+    this.satelliteGround.update(px, pz);
     this.traffic.update(dt, px, pz, preset);
     this.pedestrians.update(dt, px, pz);
     this.particles.update(dt, {
@@ -1221,7 +1369,29 @@ export class TgogoEngine {
     const smoothPos = 1 - Math.exp(-(isDragging ? 18 : 8.5) * dt);
     const smoothLook = 1 - Math.exp(-(isDragging ? 20 : 12) * dt);
 
-    if (this.isOnFootOutdoor) {
+    if (this.cameraMode === 'orbit') {
+      // Mode Maquette / Diorama 3/4 (accessible en véhicule ET à pied, zéro recentrage auto)
+      const targetX = this.isOnFootOutdoor ? this.footController.x : this.vehiclePhysics.x;
+      const targetZ = this.isOnFootOutdoor ? this.footController.z : this.vehiclePhysics.z;
+
+      const dist = Math.max(22, Math.min(58, 36 + this.camZoomOffset * 4.5));
+      const pitch = Math.max(0.32, Math.min(1.05, this.camOrbitPitch));
+      this.camOrbitPitch = pitch;
+
+      const orbitYaw = this.isOnFootOutdoor
+        ? this.camFootYaw + this.camOrbitYawOffset
+        : this.vehiclePhysics.headingRad + Math.PI + this.camOrbitYawOffset;
+      const cosPitch = Math.cos(pitch);
+      const camX = targetX + Math.sin(orbitYaw) * dist * cosPitch;
+      const camZ = targetZ + Math.cos(orbitYaw) * dist * cosPitch;
+      const camY = Math.max(4.5, 1.5 + Math.sin(pitch) * dist);
+
+      this.tmpVecA.set(camX, camY, camZ);
+      this.tmpVecB.set(targetX, 1.6, targetZ);
+      this.camCurrentPos.lerp(this.tmpVecA, smoothPos);
+      this.camCurrentLook.lerp(this.tmpVecB, smoothLook);
+      this.lerpFov(40, dt);
+    } else if (this.isOnFootOutdoor) {
       const footDist = Math.max(3.2, Math.min(9.5, 5.4 + this.camZoomOffset * 0.8));
       const cosPitch = Math.cos(this.camFootPitch);
       const offX = Math.sin(this.camFootYaw) * footDist * cosPitch;
@@ -1236,7 +1406,7 @@ export class TgogoEngine {
     } else {
       const p = this.vehiclePhysics;
       const isCar = this.playerVehicleRig.category === 'car';
-      const defaultPitch = this.cameraMode === 'orbit' ? 0.62 : 0.28;
+      const defaultPitch = 0.28;
 
       // Recentrage progressif GTA dès qu'on roule (> 12 km/h) sans toucher la caméra depuis 2,4 s
       if (!isDragging && p.speedKmh > 12 && this.elapsedSec - this.camLastDragSec > 2.4) {
@@ -1263,19 +1433,6 @@ export class TgogoEngine {
           p.z + Math.cos(lookYaw) * 18
         );
         this.lerpFov(p.isBoosting ? 78 : 68, dt);
-      } else if (this.cameraMode === 'orbit') {
-        const dist = Math.max(9.0, Math.min(22.0, (isCar ? 17.5 : 14.8) + this.camZoomOffset));
-        const orbitYaw = p.headingRad + Math.PI + this.camOrbitYawOffset;
-        const cosPitch = Math.cos(this.camOrbitPitch);
-        const camX = p.x + Math.sin(orbitYaw) * dist * cosPitch;
-        const camZ = p.z + Math.cos(orbitYaw) * dist * cosPitch;
-        const camY = Math.max(1.2, 1.45 + Math.sin(this.camOrbitPitch) * dist);
-
-        this.tmpVecA.set(camX, camY, camZ);
-        this.tmpVecB.set(p.x + fwdX * 2.5, 1.4, p.z + fwdZ * 2.5);
-        this.camCurrentPos.lerp(this.tmpVecA, smoothPos);
-        this.camCurrentLook.lerp(this.tmpVecB, smoothLook);
-        this.lerpFov(62, dt);
       } else {
         // 'chase' dynamique avec orbite libre 360° côté droit / souris !
         const speedStretch = Math.min(2.6, (p.speedKmh / 120) * 2.1);
@@ -1356,6 +1513,9 @@ export class TgogoEngine {
     if (this.phase === 'interior') {
       this.camInteriorYaw = wrapPi(this.camInteriorYaw - dx * yawSens);
       this.camInteriorPitch = Math.max(0.12, Math.min(0.72, this.camInteriorPitch + dy * pitchSens));
+    } else if (this.cameraMode === 'orbit') {
+      this.camOrbitYawOffset = wrapPi(this.camOrbitYawOffset - dx * yawSens);
+      this.camOrbitPitch = Math.max(0.32, Math.min(1.05, this.camOrbitPitch + dy * pitchSens));
     } else if (this.isOnFootOutdoor) {
       this.camFootYaw = wrapPi(this.camFootYaw - dx * yawSens);
       this.camFootPitch = Math.max(0.06, Math.min(0.75, this.camFootPitch + dy * pitchSens));
@@ -1389,7 +1549,12 @@ export class TgogoEngine {
       return;
     }
     e.preventDefault();
-    this.camZoomOffset = Math.max(-1.8, Math.min(3.5, this.camZoomOffset + Math.sign(e.deltaY) * 0.45));
+    const minZoom = this.phase === 'playing' && this.cameraMode === 'orbit' ? -3.2 : -1.8;
+    const maxZoom = this.phase === 'playing' && this.cameraMode === 'orbit' ? 5.0 : 3.5;
+    this.camZoomOffset = Math.max(
+      minZoom,
+      Math.min(maxZoom, this.camZoomOffset + Math.sign(e.deltaY) * 0.45)
+    );
   };
 
   private readonly handleCamContextMenu = (e: MouseEvent): void => {
@@ -1578,6 +1743,8 @@ export class TgogoEngine {
     this.postFx.dispose();
     this.playerVehicleRig.dispose();
     this.outdoorFootRig.dispose();
+    this.satelliteGround.dispose();
+    this.dekonHero.dispose();
     this.tileStreamer?.dispose();
     this.overrideManager?.dispose();
     this.outdoorRegistry.disposeAll();

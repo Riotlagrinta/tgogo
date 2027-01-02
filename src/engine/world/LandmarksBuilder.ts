@@ -355,6 +355,16 @@ export class LandmarksBuilder {
     canopySign.position.set(0, 7.6, 20.4);
     root.add(canopySign);
 
+    // Enrichissement progressif avec le modèle Blender ultra-détaillé de l'Hôtel 2 Février
+    this.attachLandmarksGlb(
+      root,
+      '/models/hotel_2_fevrier.glb',
+      1.0,
+      [structMesh, towerGlass, crownSign, crownSignBack, canopySign],
+      lighting,
+      registry
+    );
+
     // Rangée protocolaire de mâts avec drapeaux du Togo
     for (const fx of [-16, -9, 9, 16]) {
       this.addFlagMast(root, fx, 27, 11.5, flagMat, registry);
