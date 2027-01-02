@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameCatalog = require(Shared:WaitForChild("GameCatalog"))
+local Photo3DUtil = require(Shared:WaitForChild("Photo3DUtil"))
 
 export type LandmarkEntry = {
 	id: string,
@@ -130,6 +131,16 @@ local function attachPrompt(
 end
 
 local function buildMiniPalm(parent: Instance, pos: Vector3, height: number)
+	local p3d = Photo3DUtil.PlaceStatic(
+		"TropicalPalm",
+		parent,
+		CFrame.new(pos) * CFrame.Angles(0, (pos.X + pos.Z) * 0.05, 0),
+		{ targetHeight = height + 4, canCollide = false, name = "MiniPalm_PBR" }
+	)
+	if p3d then
+		return
+	end
+
 	makePart({
 		name = "PalmTrunk",
 		size = Vector3.new(height, 2.2, 2.2),
@@ -170,13 +181,65 @@ local function buildHotel2Fevrier(parent: Instance, lm: LandmarkEntry): Model
 	-- Parvis principal
 	local plaza = makePart({
 		name = "HotelPlaza",
-		size = Vector3.new(210, 1.2, 230),
-		cframe = baseCf * CFrame.new(0, 0.6, 0),
+		size = Vector3.new(260, 0.8, 280),
+		cframe = baseCf * CFrame.new(0, 0.4, 0),
 		color = Color3.fromRGB(198, 192, 182),
 		material = Enum.Material.Limestone,
 		parent = model,
 	})
 	model.PrimaryPart = plaza
+
+	-- Modèle Photo-to-3D PBR haute fidélité de l'Hôtel 2 Février (socle encastré à fleur du sol)
+	if Photo3DUtil.HasAsset("Hotel2Fevrier") then
+		local p3d, p3dSize = Photo3DUtil.PlaceStatic(
+			"Hotel2Fevrier",
+			model,
+			baseCf * CFrame.new(0, -11, 0),
+			{
+				targetHeight = 300,
+				yawOffset = math.pi,
+				canCollide = true,
+				streamingMode = Enum.ModelStreamingMode.Persistent,
+				name = "Photo3D_Hotel2Fevrier",
+			}
+		)
+		if p3d and p3dSize then
+			for _, xOff in ipairs({ -38, 38 }) do
+				local beacon = makePart({
+					name = "AviationBeacon",
+					size = Vector3.new(2.4, 2.4, 2.4),
+					cframe = baseCf * CFrame.new(xOff, p3dSize.Y + 4, 0),
+					color = Color3.fromRGB(239, 68, 68),
+					material = Enum.Material.Neon,
+					shape = Enum.PartType.Ball,
+					canCollide = false,
+					parent = model,
+				})
+				local pl = Instance.new("PointLight")
+				pl.Range = 42
+				pl.Brightness = 3
+				pl.Color = Color3.fromRGB(239, 68, 68)
+				pl.Parent = beacon
+			end
+
+			local doorZ = -(p3dSize.Z * 0.46)
+			local door = makePart({
+				name = "LobbyEntrance",
+				size = Vector3.new(14, 11, 2.0),
+				cframe = baseCf * CFrame.new(0, 6.4, doorZ),
+				color = Color3.fromRGB(250, 204, 21),
+				material = Enum.Material.Neon,
+				transparency = 0.55,
+				canCollide = false,
+				parent = model,
+			})
+			attachPrompt(door, "Entrer dans le Lobby VIP", "Hôtel 2 Février", "EnterInterior", {
+				TGOGO_InteriorId = lm.interiorId or "hotel_2_fevrier_lobby",
+				TGOGO_LandmarkId = lm.id,
+			})
+			return model
+		end
+	end
 
 	-- Podium 3 niveaux avec brise-soleil verticaux
 	makePart({
@@ -431,13 +494,27 @@ local function buildCathedrale(parent: Instance, lm: LandmarkEntry): Model
 
 	local parvis = makePart({
 		name = "Parvis",
-		size = Vector3.new(110, 1.4, 150),
-		cframe = baseCf * CFrame.new(0, 0.7, 0),
+		size = Vector3.new(130, 1.0, 160),
+		cframe = baseCf * CFrame.new(0, 0.5, 0),
 		color = Color3.fromRGB(205, 198, 186),
 		material = Enum.Material.Limestone,
 		parent = model,
 	})
 	model.PrimaryPart = parvis
+
+	if Photo3DUtil.HasAsset("CathedraleLome") then
+		local p3d = Photo3DUtil.PlaceStatic(
+			"CathedraleLome",
+			model,
+			baseCf * CFrame.new(0, 1.0, 0),
+			{ targetHeight = 132, yawOffset = math.pi, canCollide = true, name = "Photo3D_CathedraleLome" }
+		)
+		if p3d then
+			buildMiniPalm(model, (baseCf * CFrame.new(-48, 1.0, -58)).Position, 22)
+			buildMiniPalm(model, (baseCf * CFrame.new(48, 1.0, -58)).Position, 22)
+			return model
+		end
+	end
 
 	-- Nef centrale
 	makePart({
@@ -560,6 +637,38 @@ local function buildMonumentIndependance(parent: Instance, lm: LandmarkEntry): M
 		parent = model,
 	})
 	model.PrimaryPart = lawn
+
+	if Photo3DUtil.HasAsset("MonumentIndependance") then
+		local p3d = Photo3DUtil.PlaceStatic(
+			"MonumentIndependance",
+			model,
+			baseCf * CFrame.new(0, 1.2, 0),
+			{ targetHeight = 76, yawOffset = math.pi, canCollide = true, name = "Photo3D_MonumentIndependance" }
+		)
+		if p3d then
+			local lamp = makePart({
+				name = "MonumentAccentLight",
+				size = Vector3.new(2, 2, 2),
+				cframe = baseCf * CFrame.new(0, 26, -14),
+				color = Color3.fromRGB(255, 224, 150),
+				material = Enum.Material.Neon,
+				transparency = 1,
+				canCollide = false,
+				castShadow = false,
+				parent = model,
+			})
+			local pl = Instance.new("PointLight")
+			pl.Range = 58
+			pl.Brightness = 2.2
+			pl.Color = Color3.fromRGB(255, 214, 130)
+			pl.Parent = lamp
+			for i = 1, 4 do
+				local a = (i / 4) * math.pi * 2 + 0.4
+				buildMiniPalm(model, (baseCf * CFrame.new(math.cos(a) * 56, 1.2, math.sin(a) * 56)).Position, 22)
+			end
+			return model
+		end
+	end
 
 	-- Marches concentriques
 	for step = 1, 3 do
@@ -887,6 +996,32 @@ local function buildPalaisDeLome(parent: Instance, lm: LandmarkEntry): Model
 		parent = model,
 	})
 	model.PrimaryPart = garden
+
+	if Photo3DUtil.HasAsset("PalaisDeLome") then
+		local p3d = Photo3DUtil.PlaceStatic(
+			"PalaisDeLome",
+			model,
+			baseCf * CFrame.new(0, 1.0, 6),
+			{ targetHeight = 52, yawOffset = math.pi, canCollide = true, name = "Photo3D_PalaisDeLome" }
+		)
+		if p3d then
+			local sign = makePart({
+				name = "PalaceSign",
+				size = Vector3.new(34, 5.2, 1.0),
+				cframe = baseCf * CFrame.new(0, 6.2, -56),
+				color = Color3.fromRGB(15, 23, 42),
+				material = Enum.Material.SmoothPlastic,
+				canCollide = false,
+				parent = model,
+			})
+			addSurfaceSign(sign, Enum.NormalId.Front, "PALAIS DE LOMÉ", Color3.fromRGB(15, 23, 42), Color3.fromRGB(250, 204, 21), "CENTRE D'ART & DE CULTURE")
+			for _, xp in ipairs({ -62, 62 }) do
+				buildMiniPalm(model, (baseCf * CFrame.new(xp, 1.0, -48)).Position, 24)
+				buildMiniPalm(model, (baseCf * CFrame.new(xp, 1.0, 48)).Position, 24)
+			end
+			return model
+		end
+	end
 
 	-- Corps colonial blanc/sable à colonnade
 	makePart({

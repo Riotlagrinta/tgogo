@@ -7,6 +7,9 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Photo3DUtil = require(Shared:WaitForChild("Photo3DUtil"))
+
 -- =========================================================================
 -- TYPES STRICTES
 -- =========================================================================
@@ -1425,13 +1428,73 @@ local function createVehicleModel(
 	variantIdx: number,
 	parent: Instance
 ): (Model, { Part }, { SpotLight })
+	local headlights: { Part } = {}
+	local spotLights: { SpotLight } = {}
+
+	-- Modèles Photo-to-3D PBR haute fidélité pour Taxis, Minibus et Zems de Lomé
+	local photoAsset: string? = nil
+	local targetLen = 13.8
+	if kind == "taxi" then
+		photoAsset = "YellowTaxi"
+		targetLen = 13.8
+	elseif kind == "minibus" then
+		photoAsset = "LomeMinibus"
+		targetLen = 16.0
+	elseif kind == "zem" then
+		photoAsset = "Zem125"
+		targetLen = 6.2
+	end
+
+	if photoAsset and Photo3DUtil.HasAsset(photoAsset) then
+		local pModel, pSz = Photo3DUtil.BuildAnchoredMobileModel(photoAsset, name, parent, targetLen, 0, true)
+		if pModel and pSz then
+			local halfZ = pSz.Z * 0.48
+			local halfX = pSz.X * 0.34
+			if kind == "zem" then
+				-- Chauffeur Zémidjan en gilet jaune assis sur la moto PBR
+				local skin = SKIN_TONES[(variantIdx % #SKIN_TONES) + 1]
+				makePart("RiderTorso", Vector3.new(1.55, 1.8, 0.85), CFrame.new(0, 3.65, 0.55) * CFrame.Angles(math.rad(-14), 0, 0), Color3.fromHex("#FACC15"), Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderVestBand", Vector3.new(1.6, 0.24, 0.9), CFrame.new(0, 3.55, 0.55) * CFrame.Angles(math.rad(-14), 0, 0), Color3.fromRGB(226, 232, 240), Enum.Material.Neon, pModel, false)
+				makePart("RiderHead", Vector3.new(1.0, 1.0, 1.0), CFrame.new(0, 4.95, 0.35), skin, Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderHelmet", Vector3.new(1.22, 0.84, 1.24), CFrame.new(0, 5.22, 0.35), Color3.fromHex("#FACC15"), Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderArmL", Vector3.new(0.54, 1.65, 0.54), CFrame.new(-0.92, 3.55, -0.45) * CFrame.Angles(math.rad(-56), 0, 0), skin, Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderArmR", Vector3.new(0.54, 1.65, 0.54), CFrame.new(0.92, 3.55, -0.45) * CFrame.Angles(math.rad(-56), 0, 0), skin, Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderLegL", Vector3.new(0.64, 1.7, 0.68), CFrame.new(-0.76, 2.15, 0.45) * CFrame.Angles(math.rad(16), 0, 0), Color3.fromRGB(30, 41, 59), Enum.Material.SmoothPlastic, pModel, false)
+				makePart("RiderLegR", Vector3.new(0.64, 1.7, 0.68), CFrame.new(0.76, 2.15, 0.45) * CFrame.Angles(math.rad(16), 0, 0), Color3.fromRGB(30, 41, 59), Enum.Material.SmoothPlastic, pModel, false)
+
+				local lamp = makePart("Headlight", Vector3.new(0.5, 0.5, 0.25), CFrame.new(0, 2.8, -halfZ), Color3.fromRGB(254, 249, 195), Enum.Material.SmoothPlastic, pModel, false)
+				lamp.Transparency = 1
+				local spot = Instance.new("SpotLight")
+				spot.Face = Enum.NormalId.Front
+				spot.Range = 52
+				spot.Angle = 62
+				spot.Brightness = 2.6
+				spot.Color = Color3.fromRGB(254, 243, 199)
+				spot.Enabled = false
+				spot.Parent = lamp
+				table.insert(headlights, lamp)
+				table.insert(spotLights, spot)
+			else
+				addHeadlightPair(
+					pModel,
+					Vector3.new(-halfX, 2.1, -halfZ),
+					Vector3.new(halfX, 2.1, -halfZ),
+					Vector3.new(0.8, 0.5, 0.2),
+					headlights,
+					spotLights
+				)
+				for _, hl in ipairs(headlights) do
+					hl.Transparency = 1
+				end
+			end
+			return pModel, headlights, spotLights
+		end
+	end
+
 	local model = Instance.new("Model")
 	model.Name = name
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	model.Parent = parent
-
-	local headlights: { Part } = {}
-	local spotLights: { SpotLight } = {}
 
 	if kind == "taxi" then
 		-- Taxi Jaune Lomé (#EAB308) + damier latéral + panneau TAXI + 4 roues

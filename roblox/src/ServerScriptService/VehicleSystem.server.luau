@@ -9,7 +9,19 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameCatalog = require(Shared:WaitForChild("GameCatalog"))
+local Photo3DUtil = require(Shared:WaitForChild("Photo3DUtil"))
 local Remotes = require(Shared:WaitForChild("Remotes")).Get()
+
+local function getPhotoAssetForVehicle(spec: GameCatalog.VehicleSpec): (string?, number)
+	if spec.id == "taxi" then
+		return "YellowTaxi", 14.0
+	elseif spec.id == "minibus" then
+		return "LomeMinibus", 16.4
+	elseif spec.category == "moto" then
+		return "Zem125", 6.6
+	end
+	return nil, 14.0
+end
 
 type ControlState = {
 	throttleOverride: number?,
@@ -98,11 +110,12 @@ local function attachWheelAssembly(
 	spec: GameCatalog.VehicleSpec,
 	localOffset: Vector3,
 	isFront: boolean,
-	isVisible: boolean,
+	isPrimaryWheel: boolean,
 	isDriven: boolean,
 	steerCylinders: { CylindricalConstraint },
 	driveMotors: { CylindricalConstraint },
-	rearWheels: { Part }
+	rearWheels: { Part },
+	hideVisual: boolean?
 )
 	local radius = spec.wheelRadius
 	local wheelWidth = if spec.category == "moto" then 0.8 else 1.25
@@ -161,22 +174,22 @@ local function attachWheelAssembly(
 
 	-- Roue physique cylindrique
 	local wheel = Instance.new("Part")
-	wheel.Name = if isVisible then "Wheel" else "StabilizerWheel"
+	wheel.Name = if isPrimaryWheel then "Wheel" else "StabilizerWheel"
 	wheel.Shape = Enum.PartType.Cylinder
 	wheel.Size = Vector3.new(wheelWidth, radius * 2, radius * 2)
 	wheel.CFrame = knuckle.CFrame
 	wheel.Color = Color3.fromRGB(26, 28, 32)
 	wheel.Material = Enum.Material.Rubber
-	wheel.Transparency = if isVisible then 0 else 1
+	wheel.Transparency = if (isPrimaryWheel and not hideVisual) then 0 else 1
 	wheel.CanCollide = true
-	local friction = if isVisible then 1.45 else 0.04
+	local friction = if isPrimaryWheel then 1.45 else 0.04
 	wheel.CustomPhysicalProperties = PhysicalProperties.new(1.8, friction, 0.05, 10, 1)
 	wheel.Parent = model
 
 	noCollide(chassis, wheel)
 
-	-- Jante visuelle sur les roues visibles
-	if isVisible then
+	-- Jante visuelle sur les roues visibles (masquée si coque Photo-to-3D PBR active)
+	if isPrimaryWheel and not hideVisual then
 		local rim = Instance.new("Part")
 		rim.Name = "Rim"
 		rim.Shape = Enum.PartType.Cylinder
@@ -216,7 +229,7 @@ local function attachWheelAssembly(
 	end
 	driveCyl.Parent = wheel
 
-	if not isFront and isVisible then
+	if not isFront and isPrimaryWheel then
 		table.insert(rearWheels, wheel)
 	end
 end
@@ -225,10 +238,113 @@ local function buildVehicleVisuals(
 	model: Model,
 	chassis: Part,
 	spec: GameCatalog.VehicleSpec,
-	brakeLights: { Part }
+	brakeLights: { Part },
+	usePhotoShell: boolean
 ): Part
 	local sz = spec.bodySize
 	local cf = chassis.CFrame
+
+	-- Carrosserie Photo-to-3D PBR haute fidélité soudée sans masse sur le châssis physique
+	if usePhotoShell then
+		local photoAsset, targetLen = getPhotoAssetForVehicle(spec)
+		if photoAsset then
+			local yDrop = -(spec.wheelRadius + (if spec.category == "moto" then 1.18 else 1.15))
+			local mounted, pSz = Photo3DUtil.MountOnChassis(photoAsset, model, chassis, {
+				targetLength = targetLen,
+				localOffset = Vector3.new(0, yDrop, 0),
+				yawOffset = 0,
+				castShadow = true,
+			})
+			if mounted and pSz then
+				local halfZ = pSz.Z * 0.48
+				local halfX = pSz.X * 0.34
+				if spec.category == "moto" then
+					local hl = makeDecorPart({
+						name = "Headlight",
+						size = Vector3.new(0.6, 0.6, 0.3),
+						cframe = cf * CFrame.new(0, 1.4, -halfZ),
+						color = Color3.fromRGB(255, 248, 214),
+						material = Enum.Material.Neon,
+						transparency = 1,
+						parent = model,
+						chassis = chassis,
+					})
+					local spot = Instance.new("SpotLight")
+					spot.Face = Enum.NormalId.Front
+					spot.Range = 58
+					spot.Angle = 62
+					spot.Brightness = 3.2
+					spot.Color = Color3.fromRGB(255, 244, 212)
+					spot.Parent = hl
+
+					local bl = makeDecorPart({
+						name = "BrakeLight",
+						size = Vector3.new(0.7, 0.35, 0.2),
+						cframe = cf * CFrame.new(0, 1.1, halfZ),
+						color = Color3.fromRGB(150, 24, 24),
+						material = Enum.Material.SmoothPlastic,
+						transparency = 1,
+						parent = model,
+						chassis = chassis,
+					})
+					table.insert(brakeLights, bl)
+
+					return makeDecorPart({
+						name = "Exhaust",
+						size = Vector3.new(0.4, 0.4, 0.8),
+						cframe = cf * CFrame.new(0.7, -0.4, halfZ * 0.7),
+						color = Color3.fromRGB(148, 156, 166),
+						material = Enum.Material.Metal,
+						transparency = 1,
+						parent = model,
+						chassis = chassis,
+					})
+				else
+					for _, sx in ipairs({ -1, 1 }) do
+						local hl = makeDecorPart({
+							name = "Headlight",
+							size = Vector3.new(0.8, 0.5, 0.3),
+							cframe = cf * CFrame.new(sx * halfX, 0.5, -halfZ),
+							color = Color3.fromRGB(255, 250, 224),
+							material = Enum.Material.Neon,
+							transparency = 1,
+							parent = model,
+							chassis = chassis,
+						})
+						local spot = Instance.new("SpotLight")
+						spot.Face = Enum.NormalId.Front
+						spot.Range = 70
+						spot.Angle = 60
+						spot.Brightness = 3.0
+						spot.Color = Color3.fromRGB(255, 245, 214)
+						spot.Parent = hl
+
+						local bl = makeDecorPart({
+							name = "BrakeLight",
+							size = Vector3.new(1.1, 0.5, 0.2),
+							cframe = cf * CFrame.new(sx * halfX, 0.55, halfZ),
+							color = Color3.fromRGB(150, 24, 24),
+							material = Enum.Material.SmoothPlastic,
+							transparency = 1,
+							parent = model,
+							chassis = chassis,
+						})
+						table.insert(brakeLights, bl)
+					end
+					return makeDecorPart({
+						name = "Exhaust",
+						size = Vector3.new(0.5, 0.5, 0.8),
+						cframe = cf * CFrame.new(halfX * 0.75, -0.6, halfZ),
+						color = Color3.fromRGB(120, 128, 138),
+						material = Enum.Material.Metal,
+						transparency = 1,
+						parent = model,
+						chassis = chassis,
+					})
+				end
+			end
+		end
+	end
 
 	if spec.category == "moto" then
 		-- Réservoir / carénage moto
@@ -467,6 +583,9 @@ local function spawnVehicleForPlayer(player: Player, vehicleId: string, spawnCFr
 	model:SetAttribute("Nitro", 100)
 	model:SetAttribute("MaxSpeed", spec.maxSpeed)
 
+	local photoAssetName = getPhotoAssetForVehicle(spec)
+	local hasPhotoShell = (photoAssetName ~= nil and Photo3DUtil.HasAsset(photoAssetName))
+
 	-- Châssis physique central
 	local chassis = Instance.new("Part")
 	chassis.Name = "Chassis"
@@ -474,16 +593,21 @@ local function spawnVehicleForPlayer(player: Player, vehicleId: string, spawnCFr
 	chassis.CFrame = targetCf
 	chassis.Color = spec.secondaryColor
 	chassis.Material = Enum.Material.Metal
+	chassis.Transparency = if hasPhotoShell then 1 else 0
 	chassis.CanCollide = true
 	chassis.CustomPhysicalProperties = PhysicalProperties.new(if spec.category == "moto" then 0.85 else 1.15, 0.3, 0.05, 1, 1)
 	chassis.Parent = model
 	model.PrimaryPart = chassis
 
-	-- VehicleSeat soudé sur le châssis
+	-- VehicleSeat soudé sur le châssis (abaissé sur coques PBR pour garder la tête dans l'habitacle)
+	local seatY = if spec.category == "moto"
+		then (if hasPhotoShell then 1.05 else 1.35)
+		else (if hasPhotoShell then -0.85 else 1.2)
+	local seatZ = if spec.category == "moto" then 0.35 else -0.35
 	local seat = Instance.new("VehicleSeat")
 	seat.Name = "DriveSeat"
 	seat.Size = Vector3.new(2.0, 0.6, 2.0)
-	seat.CFrame = targetCf * CFrame.new(0, if spec.category == "moto" then 1.35 else 1.2, if spec.category == "moto" then 0.35 else -0.4)
+	seat.CFrame = targetCf * CFrame.new(0, seatY, seatZ)
 	seat.Transparency = 1
 	seat.CanCollide = false
 	seat.Massless = true
@@ -503,22 +627,22 @@ local function spawnVehicleForPlayer(player: Player, vehicleId: string, spawnCFr
 	local halfTrack = spec.trackWidth * 0.5
 
 	if spec.category == "moto" then
-		-- 2 roues visibles centrées (avant directrice + arrière motrice)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(0, -1.15, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(0, -1.15, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels)
+		-- 2 roues physiques centrées (avant directrice + arrière motrice)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(0, -1.15, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(0, -1.15, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
 		-- 2 stabilisateurs invisibles latéraux (jamais de chute à l'arrêt)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack * 1.1, -1.05, 0.3), false, false, false, steerCylinders, driveMotors, rearWheels)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack * 1.1, -1.05, 0.3), false, false, false, steerCylinders, driveMotors, rearWheels)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack * 1.1, -1.05, 0.3), false, false, false, steerCylinders, driveMotors, rearWheels, true)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack * 1.1, -1.05, 0.3), false, false, false, steerCylinders, driveMotors, rearWheels, true)
 	else
 		-- 4 roues suspendues (avant directrices + 4x4 motrices)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack, -1.1, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack, -1.1, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack, -1.1, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels)
-		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack, -1.1, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack, -1.1, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack, -1.1, -halfBase), true, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(-halfTrack, -1.1, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
+		attachWheelAssembly(model, chassis, spec, Vector3.new(halfTrack, -1.1, halfBase), false, true, true, steerCylinders, driveMotors, rearWheels, hasPhotoShell)
 	end
 
 	-- Carrosserie, phares, feux stop, pot d'échappement
-	local exhaust = buildVehicleVisuals(model, chassis, spec, brakeLights)
+	local exhaust = buildVehicleVisuals(model, chassis, spec, brakeLights, hasPhotoShell)
 
 	-- Particules flamme Nitro sur le pot d'échappement
 	local nitroEmitter = Instance.new("ParticleEmitter")

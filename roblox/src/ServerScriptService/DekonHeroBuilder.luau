@@ -3,6 +3,10 @@
 -- Modèles organisés par LandmarkAnchor_DekonNW/NE/SW/SE pour swap FBX Blender en 1 clic
 
 local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Photo3DUtil = require(Shared:WaitForChild("Photo3DUtil"))
 
 local DekonHeroBuilder = {}
 
@@ -89,6 +93,16 @@ local function addSignGui(
 end
 
 local function buildPalmTree(parent: Instance, basePos: Vector3, height: number, seed: number)
+	local p3d = Photo3DUtil.PlaceStatic(
+		"TropicalPalm",
+		parent,
+		CFrame.new(basePos) * CFrame.Angles(0, seed * 1.37, 0),
+		{ targetHeight = height + 4, canCollide = false, name = "PalmTree_PBR" }
+	)
+	if p3d then
+		return
+	end
+
 	local tree = Instance.new("Model")
 	tree.Name = "PalmTree"
 	tree.Parent = parent
@@ -140,6 +154,16 @@ local function buildPalmTree(parent: Instance, basePos: Vector3, height: number,
 end
 
 local function buildFlamboyantTree(parent: Instance, basePos: Vector3, scale: number, seed: number)
+	local p3d = Photo3DUtil.PlaceStatic(
+		"FlamboyantTree",
+		parent,
+		CFrame.new(basePos) * CFrame.Angles(0, seed * 1.61, 0),
+		{ targetHeight = 22 * scale, canCollide = false, name = "FlamboyantTree_PBR" }
+	)
+	if p3d then
+		return
+	end
+
 	local tree = Instance.new("Model")
 	tree.Name = "FlamboyantTree"
 	tree.Parent = parent
@@ -546,6 +570,16 @@ local function buildPolytank(parent: Instance, pos: Vector3)
 end
 
 local function buildParkedZem(parent: Instance, cf: CFrame, bodyColor: Color3)
+	local p3d = Photo3DUtil.PlaceStatic(
+		"Zem125",
+		parent,
+		cf,
+		{ targetLength = 6.2, canCollide = false, name = "ParkedZem_PBR" }
+	)
+	if p3d then
+		return
+	end
+
 	local m = Instance.new("Model")
 	m.Name = "ParkedZem"
 	m.Parent = parent
@@ -658,6 +692,9 @@ type CornerBuildingConfig = {
 	anchorName: string,
 	pos: Vector3,
 	yaw: number,
+	photoAsset: string?,
+	photoHeight: number?,
+	photoYawOffset: number?,
 	facadeColor: Color3,
 	trimColor: Color3,
 	awningColors: { Color3 },
@@ -692,6 +729,55 @@ local function buildCornerBuilding(parent: Instance, cfg: CornerBuildingConfig)
 		parent = model,
 	})
 	model.PrimaryPart = sidewalk
+
+	-- Version Photo-to-3D PBR haute fidélité (si présente dans ReplicatedStorage.Photo3DAssets)
+	if cfg.photoAsset and Photo3DUtil.HasAsset(cfg.photoAsset) then
+		local p3d, p3dSize = Photo3DUtil.PlaceStatic(
+			cfg.photoAsset,
+			model,
+			baseCf * CFrame.new(0, 0.9, 4),
+			{
+				targetHeight = cfg.photoHeight or 60,
+				yawOffset = cfg.photoYawOffset or math.pi,
+				canCollide = true,
+				name = "Photo3DCornerBuilding",
+			}
+		)
+		if p3d and p3dSize then
+			local frontZ = -math.max(d * 0.5, p3dSize.Z * 0.48) - 8
+			-- Enseigne totem Lomé sur le trottoir (ne bloque pas la façade PBR)
+			local sign0 = cfg.signs[1]
+			if sign0 then
+				local totemPost = makePart({
+					name = "TotemPost",
+					size = Vector3.new(12, 1.1, 1.1),
+					cframe = baseCf * CFrame.new(w * 0.34, 6.9, frontZ) * CFrame.Angles(0, 0, math.pi * 0.5),
+					color = Color3.fromRGB(48, 56, 68),
+					material = Enum.Material.Metal,
+					shape = Enum.PartType.Cylinder,
+					parent = model,
+				})
+				local _ = totemPost
+				local totemBoard = makePart({
+					name = "TotemSign",
+					size = Vector3.new(18, 5.2, 0.9),
+					cframe = baseCf * CFrame.new(w * 0.34, 13.8, frontZ),
+					color = sign0.bg,
+					material = Enum.Material.SmoothPlastic,
+					canCollide = false,
+					parent = model,
+				})
+				addSignGui(totemBoard, Enum.NormalId.Front, sign0.title, sign0.sub, sign0.bg, sign0.fg)
+				addSignGui(totemBoard, Enum.NormalId.Back, sign0.title, sign0.sub, sign0.bg, sign0.fg)
+			end
+
+			-- Kiosque T-Money/Flooz + 2 motos Zem PBR garées sur le trottoir avant
+			buildKiosk(model, baseCf * CFrame.new(-w * 0.34, 0.9, frontZ - 1), cfg.kioskColor, cfg.kioskLabel)
+			buildParkedZem(model, baseCf * CFrame.new(-8, 0.9, frontZ - 1.5) * CFrame.Angles(0, math.rad(72), 0), Color3.fromHex("#FACC15"))
+			buildParkedZem(model, baseCf * CFrame.new(2, 0.9, frontZ - 1.5) * CFrame.Angles(0, math.rad(68), 0), Color3.fromHex("#DC2626"))
+			return
+		end
+	end
 
 	-- Corps principal R+3 béton patiné
 	makePart({
@@ -953,12 +1039,26 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 	buildTrafficLights(dekonFolder)
 	buildUtilityPolesAndWires(dekonFolder)
 
+	-- 4 Palmiers PBR encadrant les 4 avenues autour de Carrefour de Dékon
+	local avenuePalms = {
+		Vector3.new(-118, 0, -112),
+		Vector3.new(118, 0, -112),
+		Vector3.new(-118, 0, 112),
+		Vector3.new(118, 0, 112),
+	}
+	for idx, pos in ipairs(avenuePalms) do
+		buildPalmTree(dekonFolder, pos, 24, idx * 2.3)
+	end
+
 	-- 4 Immeubles d'angle R+3 détaillés dans leurs LandmarkAnchor_* respectifs
 	local corners: { CornerBuildingConfig } = {
 		{
 			anchorName = "LandmarkAnchor_DekonNW",
-			pos = Vector3.new(-168, 0, -168),
+			pos = Vector3.new(-152, 0, -152),
 			yaw = math.rad(-135),
+			photoAsset = "DekonBeigeBank",
+			photoHeight = 68,
+			photoYawOffset = math.rad(135),
 			facadeColor = Color3.fromRGB(216, 198, 170),
 			trimColor = Color3.fromRGB(168, 146, 118),
 			awningColors = { Color3.fromRGB(220, 38, 38), Color3.fromRGB(248, 250, 252) },
@@ -974,8 +1074,11 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		},
 		{
 			anchorName = "LandmarkAnchor_DekonNE",
-			pos = Vector3.new(168, 0, -162),
+			pos = Vector3.new(152, 0, -148),
 			yaw = math.rad(135),
+			photoAsset = "DekonBuilding",
+			photoHeight = 70,
+			photoYawOffset = math.pi,
 			facadeColor = Color3.fromRGB(210, 186, 156),
 			trimColor = Color3.fromRGB(142, 126, 108),
 			awningColors = { Color3.fromRGB(29, 78, 216), Color3.fromRGB(250, 204, 21) },
@@ -991,8 +1094,11 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		},
 		{
 			anchorName = "LandmarkAnchor_DekonSW",
-			pos = Vector3.new(-161, 0, 170),
+			pos = Vector3.new(-148, 0, 154),
 			yaw = math.rad(-45),
+			photoAsset = "DekonCornerShop",
+			photoHeight = 60,
+			photoYawOffset = math.pi,
 			facadeColor = Color3.fromRGB(204, 178, 146),
 			trimColor = Color3.fromRGB(156, 110, 78),
 			awningColors = { Color3.fromRGB(16, 185, 129), Color3.fromRGB(248, 250, 252) },
@@ -1008,8 +1114,11 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		},
 		{
 			anchorName = "LandmarkAnchor_DekonSE",
-			pos = Vector3.new(182, 0, 170),
+			pos = Vector3.new(162, 0, 154),
 			yaw = math.rad(45),
+			photoAsset = "DekonBeigeBank",
+			photoHeight = 64,
+			photoYawOffset = math.rad(135),
 			facadeColor = Color3.fromRGB(224, 208, 184),
 			trimColor = Color3.fromRGB(146, 138, 126),
 			awningColors = { Color3.fromRGB(245, 158, 11), Color3.fromRGB(30, 41, 59) },
