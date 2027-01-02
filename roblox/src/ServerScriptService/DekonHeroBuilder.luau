@@ -107,7 +107,7 @@ local function buildPalmTree(parent: Instance, basePos: Vector3, height: number,
 		makePart({
 			name = "TrunkSeg",
 			size = Vector3.new(segH + 0.4, r * 2, r * 2),
-			cframe = CFrame.lookAt(mid, nextPos) * CFrame.Angles(0, math.pi * 0.5, 0) * CFrame.Angles(0, 0, math.pi * 0.5),
+			cframe = CFrame.lookAt(mid, nextPos) * CFrame.Angles(0, math.pi * 0.5, 0),
 			color = Color3.fromRGB(122, 95, 68),
 			material = Enum.Material.Wood,
 			shape = Enum.PartType.Cylinder,
@@ -613,7 +613,7 @@ local function buildKiosk(parent: Instance, cf: CFrame, primaryColor: Color3, la
 		size = Vector3.new(11.4, 0.8, 9.2),
 		cframe = cf * CFrame.new(0, 9.1, 0),
 		color = Color3.fromRGB(36, 44, 58),
-		material = Enum.Material.CorrugatedMetal,
+		material = Enum.Material.Metal,
 		parent = kiosk,
 	})
 	local sign = makePart({
@@ -832,7 +832,7 @@ local function buildCornerBuilding(parent: Instance, cfg: CornerBuildingConfig)
 		size = Vector3.new(28, 0.7, 20),
 		cframe = baseCf * CFrame.new(12, 12.6, d * 0.5 + 9) * CFrame.Angles(math.rad(-8), 0, 0),
 		color = Color3.fromRGB(134, 78, 52),
-		material = Enum.Material.CorrugatedMetal,
+		material = Enum.Material.Metal,
 		parent = model,
 	})
 
@@ -842,7 +842,7 @@ local function buildCornerBuilding(parent: Instance, cfg: CornerBuildingConfig)
 	-- Panneau publicitaire 4×3
 	buildBillboard(
 		model,
-		baseCf * CFrame.new(w * 0.38, 0.9, -d * 0.5 - 9.5) * CFrame.Angles(0, math.rad(-18), 0),
+		baseCf * CFrame.new(w * 0.12, 0.9 + totalH, -d * 0.32),
 		cfg.billboardTitle,
 		cfg.billboardSub,
 		cfg.billboardBg,
@@ -924,20 +924,28 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 	dekonFolder.Name = "Hero_CarrefourDekon"
 	dekonFolder.Parent = worldFolder
 
-	-- SpawnLocation au bord du parvis Ouest de Dékon (-155, 1.5, 12) face au carrefour
-	local spawnLoc = Instance.new("SpawnLocation")
-	spawnLoc.Name = "DekonWestSpawn"
-	spawnLoc.Size = Vector3.new(12, 1, 12)
-	spawnLoc.CFrame = CFrame.lookAt(Vector3.new(-155, 1.5, 12), Vector3.new(0, 1.5, 0))
+	-- SpawnLocation discret sur le trottoir Ouest de Dékon (-142, 1.2, -52) face au carrefour
+	local spawnLoc = workspace:FindFirstChild("DekonWestSpawn") :: SpawnLocation?
+	if not spawnLoc then
+		local created = Instance.new("SpawnLocation")
+		created.Name = "DekonWestSpawn"
+		created.Parent = dekonFolder
+		spawnLoc = created
+	end
+	assert(spawnLoc ~= nil)
+	spawnLoc.Size = Vector3.new(10, 1, 10)
+	spawnLoc.CFrame = CFrame.lookAt(Vector3.new(-142, 1.2, -52), Vector3.new(0, 1.2, 0))
 	spawnLoc.Anchored = true
-	spawnLoc.CanCollide = true
-	spawnLoc.Transparency = 0.4
-	spawnLoc.Color = Color3.fromRGB(250, 204, 21)
-	spawnLoc.Material = Enum.Material.SmoothPlastic
+	spawnLoc.CanCollide = false
+	spawnLoc.Transparency = 1
 	spawnLoc.Neutral = true
 	spawnLoc.Duration = 0
 	spawnLoc.AllowTeamChangeOnTouch = false
-	spawnLoc.Parent = dekonFolder
+	for _, child in ipairs(spawnLoc:GetChildren()) do
+		if child:IsA("Decal") then
+			child:Destroy()
+		end
+	end
 
 	-- Rond-point paysager, passages piétons, feux tricolores animés, poteaux/câbles
 	buildRoundabout(dekonFolder)
@@ -950,7 +958,7 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		{
 			anchorName = "LandmarkAnchor_DekonNW",
 			pos = Vector3.new(-168, 0, -168),
-			yaw = math.rad(135),
+			yaw = math.rad(-135),
 			facadeColor = Color3.fromRGB(216, 198, 170),
 			trimColor = Color3.fromRGB(168, 146, 118),
 			awningColors = { Color3.fromRGB(220, 38, 38), Color3.fromRGB(248, 250, 252) },
@@ -967,7 +975,7 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		{
 			anchorName = "LandmarkAnchor_DekonNE",
 			pos = Vector3.new(168, 0, -162),
-			yaw = math.rad(-135),
+			yaw = math.rad(135),
 			facadeColor = Color3.fromRGB(210, 186, 156),
 			trimColor = Color3.fromRGB(142, 126, 108),
 			awningColors = { Color3.fromRGB(29, 78, 216), Color3.fromRGB(250, 204, 21) },
@@ -984,7 +992,7 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		{
 			anchorName = "LandmarkAnchor_DekonSW",
 			pos = Vector3.new(-161, 0, 170),
-			yaw = math.rad(45),
+			yaw = math.rad(-45),
 			facadeColor = Color3.fromRGB(204, 178, 146),
 			trimColor = Color3.fromRGB(156, 110, 78),
 			awningColors = { Color3.fromRGB(16, 185, 129), Color3.fromRGB(248, 250, 252) },
@@ -1001,7 +1009,7 @@ function DekonHeroBuilder.Build(worldFolder: Folder): SpawnLocation
 		{
 			anchorName = "LandmarkAnchor_DekonSE",
 			pos = Vector3.new(182, 0, 170),
-			yaw = math.rad(-45),
+			yaw = math.rad(45),
 			facadeColor = Color3.fromRGB(224, 208, 184),
 			trimColor = Color3.fromRGB(146, 138, 126),
 			awningColors = { Color3.fromRGB(245, 158, 11), Color3.fromRGB(30, 41, 59) },

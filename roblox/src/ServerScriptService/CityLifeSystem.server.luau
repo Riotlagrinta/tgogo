@@ -1580,6 +1580,9 @@ local function createVehicleModel(
 		makePart("Taillights", Vector3.new(6.2, 0.55, 0.22), CFrame.new(0, 2.5, 7.52), Color3.fromRGB(220, 38, 38), Enum.Material.Neon, model, false)
 	end
 
+	if model.PrimaryPart then
+		model.PrimaryPart.PivotOffset = CFrame.new(0, -model.PrimaryPart.Position.Y, 0)
+	end
 	return model, headlights, spotLights
 end
 

@@ -162,7 +162,7 @@ end
 local function buildHotel2Fevrier(parent: Instance, lm: LandmarkEntry): Model
 	local model = Instance.new("Model")
 	model.Name = lm.anchorName or "LandmarkAnchor_Hotel2Fevrier"
-	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	model.Parent = parent
 
 	local baseCf = CFrame.new(lm.x, 0, lm.z) * CFrame.Angles(0, lm.rotationY or 0, 0)
@@ -659,7 +659,7 @@ local function buildGrandMarche(parent: Instance, lm: LandmarkEntry): Model
 		size = Vector3.new(92, 2.2, 74),
 		cframe = baseCf * CFrame.new(0, 38.2, 6),
 		color = Color3.fromRGB(154, 68, 44),
-		material = Enum.Material.CorrugatedMetal,
+		material = Enum.Material.Metal,
 		parent = model,
 	})
 

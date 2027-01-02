@@ -448,7 +448,7 @@ local function buildOvertureBuildings(
 				w1.Size = Vector3.new(d + 1.2, roofH, w * 0.5 + 0.6)
 				w1.CFrame = baseCf * CFrame.new(-w * 0.25, h + roofH * 0.5, 0) * CFrame.Angles(0, math.pi * 0.5, 0)
 				w1.Color = roofColor
-				w1.Material = Enum.Material.CorrugatedMetal
+				w1.Material = Enum.Material.Metal
 				w1.Anchored = true
 				w1.CanCollide = false
 				w1.Parent = chunkModel
@@ -458,7 +458,7 @@ local function buildOvertureBuildings(
 				w2.Size = Vector3.new(d + 1.2, roofH, w * 0.5 + 0.6)
 				w2.CFrame = baseCf * CFrame.new(w * 0.25, h + roofH * 0.5, 0) * CFrame.Angles(0, -math.pi * 0.5, 0)
 				w2.Color = roofColor
-				w2.Material = Enum.Material.CorrugatedMetal
+				w2.Material = Enum.Material.Metal
 				w2.Anchored = true
 				w2.CanCollide = false
 				w2.Parent = chunkModel
