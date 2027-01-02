@@ -1,0 +1,374 @@
+{
+  "generated_at": "2027-01-02T00:27:58.021349+00:00",
+  "blender_version": "5.3.1",
+  "studs_per_meter": 3.5,
+  "max_roblox_tris": 20000,
+  "axis_convention": "Roblox Y-Up: size_studs = [X_width, Y_height, Z_depth], ground base at Y = 0",
+  "roblox_studio_import_guide": {
+    "tool": "Roblox Studio -> Avatar / Home -> Import 3D",
+    "recommended_settings": {
+      "File Dimensions / Scale Unit": "Studs (1 FBX unit = 1 stud; already scaled x3.5 from meters)",
+      "Insert Location": "Origin (pivot is centered X/Z with base flush at Y = 0)",
+      "Anchored": true,
+      "Merge Meshes": "Optional (keep separate if multi-material/part coloring is desired, or Enable if single MeshPart < 20k tris)",
+      "Upload Textures": true
+    },
+    "placement": "Move imported Model/MeshPart to match the corresponding Anchor Part position in Workspace (roblox_target_anchor), keeping base Y flush with ground."
+  },
+  "total_models": 16,
+  "models": [
+    {
+      "name": "hotel_2_fevrier",
+      "category": "landmark",
+      "file": "hotel_2_fevrier.fbx",
+      "size_kb": 466.75,
+      "tris": 9050,
+      "initial_tris": 9050,
+      "decimated": false,
+      "mesh_parts": 2,
+      "size_studs": [
+        304.513,
+        367.5,
+        283.518
+      ],
+      "size_meters": [
+        87.004,
+        105.0,
+        81.005
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_Hotel2Fevrier"
+    },
+    {
+      "name": "dekon_corner_nw",
+      "category": "landmark",
+      "file": "dekon_corner_nw.fbx",
+      "size_kb": 315.53,
+      "tris": 1740,
+      "initial_tris": 1740,
+      "decimated": false,
+      "mesh_parts": 2,
+      "size_studs": [
+        124.6,
+        59.886,
+        124.6
+      ],
+      "size_meters": [
+        35.6,
+        17.11,
+        35.6
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_DekonNW"
+    },
+    {
+      "name": "dekon_corner_ne",
+      "category": "landmark",
+      "file": "dekon_corner_ne.fbx",
+      "size_kb": 292.64,
+      "tris": 1996,
+      "initial_tris": 1996,
+      "decimated": false,
+      "mesh_parts": 2,
+      "size_studs": [
+        124.6,
+        74.689,
+        124.6
+      ],
+      "size_meters": [
+        35.6,
+        21.34,
+        35.6
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_DekonNE"
+    },
+    {
+      "name": "dekon_corner_sw",
+      "category": "landmark",
+      "file": "dekon_corner_sw.fbx",
+      "size_kb": 298.0,
+      "tris": 2008,
+      "initial_tris": 2008,
+      "decimated": false,
+      "mesh_parts": 2,
+      "size_studs": [
+        124.6,
+        65.761,
+        124.6
+      ],
+      "size_meters": [
+        35.6,
+        18.789,
+        35.6
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_DekonSW"
+    },
+    {
+      "name": "dekon_corner_se",
+      "category": "landmark",
+      "file": "dekon_corner_se.fbx",
+      "size_kb": 301.03,
+      "tris": 2160,
+      "initial_tris": 2160,
+      "decimated": false,
+      "mesh_parts": 2,
+      "size_studs": [
+        124.6,
+        58.836,
+        124.6
+      ],
+      "size_meters": [
+        35.6,
+        16.81,
+        35.6
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_DekonSE"
+    },
+    {
+      "name": "cathedrale_lome",
+      "category": "landmark",
+      "file": "cathedrale_lome.fbx",
+      "size_kb": 251.0,
+      "tris": 7520,
+      "initial_tris": 7520,
+      "decimated": false,
+      "mesh_parts": 1,
+      "size_studs": [
+        73.889,
+        118.796,
+        120.996
+      ],
+      "size_meters": [
+        21.111,
+        33.942,
+        34.57
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_CathedraleLome"
+    },
+    {
+      "name": "grand_marche",
+      "category": "landmark",
+      "file": "grand_marche.fbx",
+      "size_kb": 182.06,
+      "tris": 5928,
+      "initial_tris": 5928,
+      "decimated": false,
+      "mesh_parts": 1,
+      "size_studs": [
+        119.0,
+        42.349,
+        91.007
+      ],
+      "size_meters": [
+        34.0,
+        12.1,
+        26.002
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_GrandMarche"
+    },
+    {
+      "name": "palais_de_lome",
+      "category": "landmark",
+      "file": "palais_de_lome.fbx",
+      "size_kb": 221.61,
+      "tris": 7920,
+      "initial_tris": 7920,
+      "decimated": false,
+      "mesh_parts": 1,
+      "size_studs": [
+        147.7,
+        55.123,
+        79.198
+      ],
+      "size_meters": [
+        42.2,
+        15.749,
+        22.628
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_PalaisDeLome"
+    },
+    {
+      "name": "monument_independance",
+      "category": "landmark",
+      "file": "monument_independance.fbx",
+      "size_kb": 201.9,
+      "tris": 6756,
+      "initial_tris": 6756,
+      "decimated": false,
+      "mesh_parts": 12,
+      "size_studs": [
+        85.4,
+        67.724,
+        85.4
+      ],
+      "size_meters": [
+        24.4,
+        19.35,
+        24.4
+      ],
+      "ground_z_min": -0.0,
+      "roblox_target_anchor": "LandmarkAnchor_MonumentIndependance"
+    },
+    {
+      "name": "maquis_mono",
+      "category": "landmark",
+      "file": "maquis_mono.fbx",
+      "size_kb": 257.39,
+      "tris": 6320,
+      "initial_tris": 6320,
+      "decimated": false,
+      "mesh_parts": 1,
+      "size_studs": [
+        63.0,
+        23.712,
+        49.003
+      ],
+      "size_meters": [
+        18.0,
+        6.775,
+        14.001
+      ],
+      "ground_z_min": -0.0,
+      "roblox_target_anchor": "LandmarkAnchor_MaquisMono"
+    },
+    {
+      "name": "garage_228",
+      "category": "landmark",
+      "file": "garage_228.fbx",
+      "size_kb": 131.29,
+      "tris": 3500,
+      "initial_tris": 3500,
+      "decimated": false,
+      "mesh_parts": 1,
+      "size_studs": [
+        77.351,
+        26.149,
+        56.037
+      ],
+      "size_meters": [
+        22.1,
+        7.471,
+        16.01
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "LandmarkAnchor_Garage228"
+    },
+    {
+      "name": "zem125",
+      "category": "vehicle",
+      "file": "zem125.fbx",
+      "size_kb": 281.53,
+      "tris": 6400,
+      "initial_tris": 6400,
+      "decimated": false,
+      "mesh_parts": 3,
+      "size_studs": [
+        2.556,
+        4.347,
+        6.877
+      ],
+      "size_meters": [
+        0.73,
+        1.242,
+        1.965
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "VehicleAnchor_Zem125"
+    },
+    {
+      "name": "dr160",
+      "category": "vehicle",
+      "file": "dr160.fbx",
+      "size_kb": 244.26,
+      "tris": 5710,
+      "initial_tris": 5710,
+      "decimated": false,
+      "mesh_parts": 3,
+      "size_studs": [
+        2.987,
+        4.005,
+        7.003
+      ],
+      "size_meters": [
+        0.853,
+        1.144,
+        2.001
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "VehicleAnchor_Dr160"
+    },
+    {
+      "name": "trail150",
+      "category": "vehicle",
+      "file": "trail150.fbx",
+      "size_kb": 256.61,
+      "tris": 6084,
+      "initial_tris": 6084,
+      "decimated": false,
+      "mesh_parts": 3,
+      "size_studs": [
+        3.135,
+        4.106,
+        7.432
+      ],
+      "size_meters": [
+        0.896,
+        1.173,
+        2.123
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "VehicleAnchor_Trail150"
+    },
+    {
+      "name": "taxi",
+      "category": "vehicle",
+      "file": "taxi.fbx",
+      "size_kb": 236.39,
+      "tris": 5840,
+      "initial_tris": 5840,
+      "decimated": false,
+      "mesh_parts": 5,
+      "size_studs": [
+        7.175,
+        5.722,
+        15.295
+      ],
+      "size_meters": [
+        2.05,
+        1.635,
+        4.37
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "VehicleAnchor_Taxi"
+    },
+    {
+      "name": "prado",
+      "category": "vehicle",
+      "file": "prado.fbx",
+      "size_kb": 257.86,
+      "tris": 6448,
+      "initial_tris": 6448,
+      "decimated": false,
+      "mesh_parts": 5,
+      "size_studs": [
+        7.805,
+        6.832,
+        16.923
+      ],
+      "size_meters": [
+        2.23,
+        1.952,
+        4.835
+      ],
+      "ground_z_min": 0.0,
+      "roblox_target_anchor": "VehicleAnchor_Prado"
+    }
+  ],
+  "errors": []
+}

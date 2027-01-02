@@ -1,0 +1,96 @@
+{
+  "name": "TGOGO-Lome",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "StreamingEnabled": true,
+        "StreamingMinRadius": 256,
+        "StreamingTargetRadius": 1024,
+        "StreamingIntegrityMode": "MinimumRadiusPause",
+        "Gravity": 196.2
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Technology": "Future",
+        "ClockTime": 14.2,
+        "Brightness": 2.6,
+        "Ambient": [0.28, 0.28, 0.30],
+        "OutdoorAmbient": [0.46, 0.45, 0.42],
+        "EnvironmentDiffuseScale": 0.85,
+        "EnvironmentSpecularScale": 0.75,
+        "GlobalShadows": true,
+        "ShadowSoftness": 0.28,
+        "GeographicLatitude": 6.13
+      },
+      "Atmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.26,
+          "Offset": 0.15,
+          "Color": [0.96, 0.89, 0.76],
+          "Decay": [0.78, 0.66, 0.52],
+          "Glare": 0.18,
+          "Haze": 1.35
+        }
+      },
+      "Bloom": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Enabled": true,
+          "Intensity": 0.22,
+          "Size": 20,
+          "Threshold": 1.15
+        }
+      },
+      "ColorCorrection": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Enabled": true,
+          "Brightness": 0.02,
+          "Contrast": 0.08,
+          "Saturation": 0.06,
+          "TintColor": [1.0, 0.97, 0.93]
+        }
+      },
+      "SunRays": {
+        "$className": "SunRaysEffect",
+        "$properties": {
+          "Enabled": true,
+          "Intensity": 0.08,
+          "Spread": 0.65
+        }
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "$path": "src/ReplicatedStorage"
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$path": "src/ServerScriptService"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$properties": {
+        "EnableMouseLockOption": true,
+        "CameraMaxZoomDistance": 120,
+        "CameraMinZoomDistance": 6,
+        "CharacterWalkSpeed": 20
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$path": "src/StarterPlayer/StarterPlayerScripts"
+      }
+    },
+    "SoundService": {
+      "$className": "SoundService",
+      "$properties": {
+        "RespectFilteringEnabled": true
+      }
+    }
+  }
+}
